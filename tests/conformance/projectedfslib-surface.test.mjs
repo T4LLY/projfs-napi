@@ -434,6 +434,11 @@ test("provider diagnostics remain observational across native and public boundar
   assert.match(publicDiagnostics, /Diagnostics must never alter provider behavior/);
   assert.match(publicDiagnostics, /Promise\.resolve\(options\.handler/);
   assert.match(publicDiagnostics, /\.catch\(\(\) => \{\}\)/);
+  assert.match(publicDiagnostics, /readonly callbackFlags\?: number/);
+  assert.match(publicDiagnostics, /readonly searchExpression\?: string/);
+  assert.match(publicDiagnostics, /readonly matchedItemCount\?: number/);
+  assert.match(publicDiagnostics, /readonly projectedItemCount\?: number/);
+  assert.match(publicDiagnostics, /readonly bufferFull\?: boolean/);
   assert.match(publicProvider, /readonly diagnostics\?: DiagnosticOptions/);
   assert.match(integration, /diagnosticCollector\(\)/);
   assert.match(integration, /ProjFS diagnostics/);

@@ -22,6 +22,39 @@ pub(crate) struct DirectoryEnumerations {
     sessions: Mutex<HashMap<u128, EnumerationSession>>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EnumerationFillOutcome {
+    hresult: HResult,
+    matched_item_count: u32,
+    projected_item_count: u32,
+    buffer_full: bool,
+}
+
+impl EnumerationFillOutcome {
+    const fn completed(
+        hresult: HResult,
+        matched_item_count: u32,
+        projected_item_count: u32,
+        buffer_full: bool,
+    ) -> Self {
+        Self {
+            hresult,
+            matched_item_count,
+            projected_item_count,
+            buffer_full,
+        }
+    }
+
+    const fn failed(hresult: HResult) -> Self {
+        Self::completed(hresult, 0, 0, false)
+    }
+
+    pub(crate) const fn hresult(self) -> HResult { self.hresult }
+    pub(crate) const fn matched_item_count(self) -> u32 { self.matched_item_count }
+    pub(crate) const fn projected_item_count(self) -> u32 { self.projected_item_count }
+    pub(crate) const fn buffer_full(self) -> bool { self.buffer_full }
+}
+
 impl DirectoryEnumerations {
     pub(crate) fn start(&self, enumeration_id: GuidValue) -> Result<(), EnumerationError> {
         let mut sessions = self.lock();
@@ -51,14 +84,14 @@ impl DirectoryEnumerations {
         search_expression: Option<OsString>,
         mut entries: Vec<NamespaceEntry>,
         buffer: DirectoryEntryBufferHandle,
-    ) -> HResult {
+    ) -> EnumerationFillOutcome {
         if let Err(error) = sort_entries(&mut entries) {
-            return native_error_hresult(error);
+            return EnumerationFillOutcome::failed(native_error_hresult(error));
         }
 
         let mut sessions = self.lock();
         let Some(session) = sessions.get_mut(&enumeration_id.as_u128()) else {
-            return HResult::from_win32(ERROR_INVALID_PARAMETER);
+            return EnumerationFillOutcome::failed(HResult::from_win32(ERROR_INVALID_PARAMETER));
         };
 
         let mut sink = ProjFsEntrySink { buffer };
@@ -97,7 +130,7 @@ impl EnumerationSession {
         search_expression: Option<OsString>,
         entries: &[NamespaceEntry],
         sink: &mut impl DirectoryEntrySink,
-    ) -> HResult {
+    ) -> EnumerationFillOutcome {
         let restart = self.first_get || flags & PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN != 0;
         self.first_get = false;
 
@@ -110,16 +143,21 @@ impl EnumerationSession {
             self.completed = false;
         }
         if self.completed {
-            return HResult::new(S_OK);
+            return EnumerationFillOutcome::completed(HResult::new(S_OK), 0, 0, false);
         }
 
         let return_single = flags & PRJ_CB_DATA_FLAG_ENUM_RETURN_SINGLE_ENTRY != 0;
-        let mut added = 0usize;
+        let mut matched = 0u32;
+        let mut added = 0u32;
 
         for entry in entries {
             match self.is_after_bookmark(entry.name()) {
                 Ok(false) => continue,
-                Err(error) => return native_error_hresult(error),
+                Err(error) => {
+                    return EnumerationFillOutcome::completed(
+                        native_error_hresult(error), matched, added, false,
+                    );
+                }
                 Ok(true) => {}
             }
 
@@ -128,31 +166,42 @@ impl EnumerationSession {
                     self.resume_after = Some(entry.name().to_os_string());
                     continue;
                 }
-                Err(error) => return native_error_hresult(error),
-                Ok(true) => {}
+                Err(error) => {
+                    return EnumerationFillOutcome::completed(
+                        native_error_hresult(error), matched, added, false,
+                    );
+                }
+                Ok(true) => matched = matched.saturating_add(1),
             }
 
             match sink.push(entry) {
                 Ok(DirectoryEntryFill::Added) => {
                     self.resume_after = Some(entry.name().to_os_string());
-                    added += 1;
+                    added = added.saturating_add(1);
                     if return_single {
-                        return HResult::new(S_OK);
+                        return EnumerationFillOutcome::completed(
+                            HResult::new(S_OK), matched, added, false,
+                        );
                     }
                 }
                 Ok(DirectoryEntryFill::InsufficientBuffer) => {
-                    return if added == 0 {
+                    let hresult = if added == 0 {
                         HResult::from_win32(ERROR_INSUFFICIENT_BUFFER)
                     } else {
                         HResult::new(S_OK)
                     };
+                    return EnumerationFillOutcome::completed(hresult, matched, added, true);
                 }
-                Err(error) => return native_error_hresult(error),
+                Err(error) => {
+                    return EnumerationFillOutcome::completed(
+                        native_error_hresult(error), matched, added, false,
+                    );
+                }
             }
         }
 
         self.completed = true;
-        HResult::new(S_OK)
+        EnumerationFillOutcome::completed(HResult::new(S_OK), matched, added, false)
     }
 
     fn is_after_bookmark(&self, name: &OsStr) -> Result<bool, ProjectedFsError> {
@@ -286,7 +335,7 @@ mod tests {
         session.resume_after = Some(OsString::from("z"));
         let mut sink = FakeSink::with_capacity(8);
         let result = session.fill(0, None, &entries(&["b", "a"]), &mut sink);
-        assert_eq!(result, HResult::new(S_OK));
+        assert_eq!(result.hresult(), HResult::new(S_OK));
         assert_eq!(sink.names.len(), 2);
     }
 
@@ -297,7 +346,7 @@ mod tests {
 
         let mut first = FakeSink::with_capacity(1);
         assert_eq!(
-            session.fill(0, Some(OsString::from("*.txt")), &current, &mut first),
+            session.fill(0, Some(OsString::from("*.txt")), &current, &mut first).hresult(),
             HResult::new(S_OK)
         );
         assert_eq!(first.names, vec![OsString::from("a.txt")]);
@@ -309,7 +358,7 @@ mod tests {
                 Some(OsString::from("*.bin")),
                 &current,
                 &mut resumed,
-            ),
+            ).hresult(),
             HResult::new(S_OK)
         );
         assert_eq!(resumed.names, vec![OsString::from("c.txt")]);
@@ -321,7 +370,7 @@ mod tests {
                 Some(OsString::from("*.bin")),
                 &current,
                 &mut restarted,
-            ),
+            ).hresult(),
             HResult::new(S_OK)
         );
         assert_eq!(restarted.names, vec![OsString::from("b.bin")]);
@@ -334,14 +383,14 @@ mod tests {
 
         let mut first = FakeSink::with_capacity(1);
         assert_eq!(
-            session.fill(0, None, &current, &mut first),
+            session.fill(0, None, &current, &mut first).hresult(),
             HResult::new(S_OK)
         );
         assert_eq!(first.names, vec![OsString::from("a")]);
 
         let mut second = FakeSink::with_capacity(1);
         assert_eq!(
-            session.fill(0, None, &current, &mut second),
+            session.fill(0, None, &current, &mut second).hresult(),
             HResult::new(S_OK)
         );
         assert_eq!(second.names, vec![OsString::from("b")]);
@@ -353,7 +402,7 @@ mod tests {
         let current = entries(&["a"]);
         let mut sink = FakeSink::with_capacity(0);
         assert_eq!(
-            session.fill(0, None, &current, &mut sink),
+            session.fill(0, None, &current, &mut sink).hresult(),
             HResult::from_win32(ERROR_INSUFFICIENT_BUFFER)
         );
         assert!(session.resume_after.is_none());

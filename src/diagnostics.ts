@@ -44,6 +44,16 @@ export interface DiagnosticEvent {
   readonly hresult?: number;
   /** Number of backing entries observed by a completed directory enumeration. */
   readonly itemCount?: number;
+  /** Native callback flags for the enumeration request. */
+  readonly callbackFlags?: number;
+  /** Search expression supplied for the enumeration callback, when present. */
+  readonly searchExpression?: string;
+  /** Backing entries that matched the captured search expression. */
+  readonly matchedItemCount?: number;
+  /** Matching entries successfully written to the ProjFS enumeration buffer. */
+  readonly projectedItemCount?: number;
+  /** Whether the native enumeration buffer reported insufficient capacity. */
+  readonly bufferFull?: boolean;
   readonly notificationKind?: NotificationKind;
 }
 
@@ -122,6 +132,11 @@ function fromNativeDiagnosticEvent(event: NativeDiagnosticEvent): DiagnosticEven
     path: event.path,
     hresult: event.hresult,
     itemCount: event.itemCount,
+    callbackFlags: event.callbackFlags,
+    searchExpression: event.searchExpression,
+    matchedItemCount: event.matchedItemCount,
+    projectedItemCount: event.projectedItemCount,
+    bufferFull: event.bufferFull,
     notificationKind: event.notificationKind === undefined
       ? undefined
       : publicNotificationKind(event.notificationKind),

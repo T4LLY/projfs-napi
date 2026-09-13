@@ -104,6 +104,11 @@ export interface NativeDiagnosticEvent {
   path?: string;
   hresult?: number;
   itemCount?: number;
+  callbackFlags?: number;
+  searchExpression?: string;
+  matchedItemCount?: number;
+  projectedItemCount?: number;
+  bufferFull?: boolean;
   notificationKind?: NativeNotificationKind;
 }
 
@@ -266,7 +271,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 11;
+const NATIVE_API_VERSION = 12;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

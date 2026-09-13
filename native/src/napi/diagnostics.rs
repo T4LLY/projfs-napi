@@ -86,6 +86,11 @@ pub struct NativeDiagnosticEvent {
     pub path: Option<std::ffi::OsString>,
     pub hresult: Option<i32>,
     pub item_count: Option<u32>,
+    pub callback_flags: Option<i32>,
+    pub search_expression: Option<std::ffi::OsString>,
+    pub matched_item_count: Option<u32>,
+    pub projected_item_count: Option<u32>,
+    pub buffer_full: Option<bool>,
     pub notification_kind: Option<NativeNotificationKind>,
 }
 
@@ -99,6 +104,11 @@ impl NativeDiagnosticEvent {
             path: event.path().cloned(),
             hresult: event.hresult(),
             item_count: event.item_count(),
+            callback_flags: event.callback_flags(),
+            search_expression: event.search_expression().cloned(),
+            matched_item_count: event.matched_item_count(),
+            projected_item_count: event.projected_item_count(),
+            buffer_full: event.buffer_full(),
             notification_kind: event
                 .notification_kind()
                 .map(NativeNotificationKind::from_core),

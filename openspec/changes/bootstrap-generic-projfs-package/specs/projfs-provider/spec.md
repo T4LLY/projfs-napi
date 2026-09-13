@@ -349,7 +349,7 @@ The native provider SHALL expose optional domain-neutral diagnostic stage events
 #### Scenario: Directory enumeration is traced
 
 - **WHEN** an enabled diagnostic sink observes `PRJ_GET_DIRECTORY_ENUMERATION_CB`
-- **THEN** it SHALL be able to distinguish native callback entry/return, provider-runtime entry, backing pending/completion, and the number of backing entries supplied on completion
+- **THEN** it SHALL be able to distinguish native callback entry/return, provider-runtime entry, backing pending/completion, callback flags, the callback search expression, the number of backing entries supplied and matched, the number written to the enumeration buffer, and whether that buffer reported insufficient capacity
 
 #### Scenario: Asynchronous notification is traced
 
