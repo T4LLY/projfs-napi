@@ -4,7 +4,7 @@ use crate::namespace::{NamespaceEntry, PlaceholderInfo};
 
 mod file;
 
-pub(crate) use file::{NativeFileBacking, NativeFileBackingBuildError, NativeFileEntry};
+pub(crate) use file::{NativeFileBacking, NativeFileEntry};
 
 pub(crate) type BackingResult<T> = Result<T, BackingError>;
 
@@ -163,10 +163,6 @@ impl FileData {
 
     pub(crate) fn as_slice(&self) -> &[u8] {
         &self.bytes
-    }
-
-    pub(crate) fn into_bytes(self) -> Vec<u8> {
-        self.bytes
     }
 }
 

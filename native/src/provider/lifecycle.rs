@@ -230,10 +230,6 @@ impl ProviderLifecycle {
         }
     }
 
-    pub(crate) fn commands(&self) -> &Arc<CommandCoordinator> {
-        &self.commands
-    }
-
     pub(crate) fn clear_negative_path_cache(&self) -> Result<u32> {
         let context = self.context.as_ref().ok_or(
             crate::windows::ProjectedFsError::InvalidNativeState {

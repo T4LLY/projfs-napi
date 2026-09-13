@@ -123,11 +123,6 @@ impl NativeCallbackBackingHandle {
     }
 }
 
-impl NativeCallbackBackingHandle {
-    pub(crate) fn backing_source(&self) -> Arc<dyn BackingSource> {
-        self.inner.clone()
-    }
-}
 
 struct PendingFileRead {
     expected_length: u32,

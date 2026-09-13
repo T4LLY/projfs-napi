@@ -17,3 +17,20 @@ mod types;
 pub fn native_api_version() -> u32 {
     crate::NATIVE_API_VERSION
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::{native_api_version, provider, state};
+
+    #[test]
+    fn napi_export_roots_are_reachable_in_unit_test_builds() {
+        // napi-rs registers these functions/classes as JavaScript exports in a
+        // cdylib build. The Rust unit-test harness does not retain those export
+        // roots automatically, so reference them here to keep dead-code
+        // analysis aligned with the production addon surface.
+        let _ = native_api_version();
+        let _ = provider::mark_directory_as_placeholder;
+        let _ = state::get_on_disk_file_state;
+        let _ = provider::NativeProviderHandle::get_instance_info;
+    }
+}

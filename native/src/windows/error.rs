@@ -3,7 +3,6 @@ use std::fmt;
 pub(crate) const S_OK: i32 = 0;
 pub(crate) const E_FAIL: i32 = 0x8000_4005u32 as i32;
 pub(crate) const ERROR_FILE_NOT_FOUND: u32 = 2;
-pub(crate) const ERROR_PATH_NOT_FOUND: u32 = 3;
 pub(crate) const ERROR_ACCESS_DENIED: u32 = 5;
 pub(crate) const ERROR_INVALID_PARAMETER: u32 = 87;
 pub(crate) const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
