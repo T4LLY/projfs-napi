@@ -278,6 +278,50 @@ mod tests {
     }
 
     #[test]
+    fn mappings_at_the_same_depth_keep_caller_order() {
+        let first = NotificationMapping::new(
+            "first",
+            NotificationSelection::Events(NotificationSet::empty()),
+        )
+        .expect("first mapping");
+        let second = NotificationMapping::new(
+            "second",
+            NotificationSelection::Suppress,
+        )
+        .expect("second mapping");
+
+        let prepared = prepare_mappings(&[first, second]);
+        assert_eq!(prepared[0].root(), OsStr::new("first"));
+        assert_eq!(prepared[1].root(), OsStr::new("second"));
+    }
+
+    #[test]
+    fn empty_mapping_root_is_preserved_for_virtualization_root_notifications() {
+        let root = NotificationMapping::new(
+            PathBuf::new(),
+            NotificationSelection::Events(NotificationSet::empty()),
+        )
+        .expect("root mapping");
+
+        let prepared = prepare_mappings(&[root]);
+        assert_eq!(prepared[0].root(), OsStr::new(""));
+    }
+
+    #[test]
+    fn only_sdk_mask_bearing_notifications_support_mask_updates() {
+        for kind in NotificationKind::ALL {
+            let expected = matches!(
+                kind,
+                NotificationKind::FileOpened
+                    | NotificationKind::NewFileCreated
+                    | NotificationKind::FileOverwritten
+                    | NotificationKind::FileRenamed
+            );
+            assert_eq!(kind.supports_mask_update(), expected, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn mapping_root_cannot_escape_the_virtualization_root() {
         assert_eq!(
             NotificationMapping::new(

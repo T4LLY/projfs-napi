@@ -454,6 +454,14 @@ The same owned placeholder buffer is used by `PrjWritePlaceholderInfo`, `PrjWrit
 
 With the placeholder-variable-data family mapped, the pinned `windows-sys` ProjectedFileSystem inventory contains no explicit support gaps. Conformance therefore changes from merely requiring every item to be either mapped or declared as a gap to additionally failing while any gap remains. This completes tasks 6.2 through 6.4 without claiming the real-Windows verification and example work in task 7.
 
+### 31. Phase 25 native unit verification
+
+Task 7.1 is completed as native Rust unit coverage rather than by introducing a second test-only provider architecture. Existing namespace tests already exercise entry validation, enumeration restart/resume semantics, hydration alignment/chunking, placeholder construction, and mutation safeguards; existing command-coordinator tests already cover cancellation, exactly-once completion, and shutdown races; notification mapping already has direct mapping tests. Phase 25 fills the remaining provider-lifecycle and ownership gaps and makes the native unit suite directly runnable from the package scripts.
+
+Provider lifecycle tests operate on the internal operation tracker and lifecycle state without calling ProjectedFSLib. A test-only opaque virtualization-context value is used only to verify lease ownership; no fake native provider or production constructor is added. The tests require drain to reject new work, wait for existing leases, transition `Running -> Stopping -> Stopped`, and keep `close()` idempotent. Request tests additionally verify that one ProjFS command cannot acquire two asynchronous owners and that returning `ERROR_IO_PENDING` without registering an owner is rejected.
+
+Namespace verification adds explicit directory-enumeration session ownership on top of the existing enumeration, placeholder, hydration, and state tests. Notification verification fixes the stable-order, virtualization-root mapping, and mask-update eligibility rules in tests. These are unit contracts only; they do not substitute for the real-Windows ProjectedFSLib integration matrix required by task 7.2.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

@@ -490,6 +490,13 @@ impl Drop for AlignedBuffer {
     }
 }
 
+#[cfg(test)]
+impl VirtualizationContextRef {
+    pub(crate) const fn for_test() -> Self {
+        Self { raw: 1 }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct CallbackData<'a> {
     raw: &'a PRJ_CALLBACK_DATA,
