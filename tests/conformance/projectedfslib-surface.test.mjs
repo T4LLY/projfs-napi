@@ -8,6 +8,17 @@ const inventoryUrl = new URL(
 );
 const cargoUrl = new URL("../../native/Cargo.toml", import.meta.url);
 
+const packageUrl = new URL("../../package.json", import.meta.url);
+const openSpecTasksUrl = new URL(
+  "../../openspec/changes/bootstrap-generic-projfs-package/tasks.md",
+  import.meta.url,
+);
+const windowsIntegrationUrl = new URL(
+  "../windows/projfs.integration.test.mjs",
+  import.meta.url,
+);
+const windowsRunnerUrl = new URL("../windows/run.mjs", import.meta.url);
+
 const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
 const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
 const nativeStateUrl = new URL("../../native/src/napi/state.rs", import.meta.url);
@@ -335,4 +346,28 @@ test("private TypeScript and Rust native API versions stay synchronized", async 
     tsMatch[1],
     "changing the private native bridge requires bumping both Rust and TypeScript versions",
   );
+});
+
+test("phase 26 keeps real-Windows integration verification wired to the public API", async () => {
+  const [packageJson, tasks, integration, runner] = await Promise.all([
+    readFile(packageUrl, "utf8").then(JSON.parse),
+    readFile(openSpecTasksUrl, "utf8"),
+    readFile(windowsIntegrationUrl, "utf8"),
+    readFile(windowsRunnerUrl, "utf8"),
+  ]);
+
+  assert.equal(packageJson.scripts["test:windows"], "node tests/windows/run.mjs");
+  assert.match(tasks, /- \[x\] 7\.2 Add Windows integration tests against real ProjFS/);
+  assert.match(integration, /new FileBackingStore/);
+  assert.match(integration, /new CallbackBackingStore/);
+  assert.match(integration, /markDirectoryAsPlaceholder/);
+  assert.match(integration, /getOnDiskFileState/);
+  assert.match(integration, /updateCachedItem/);
+  assert.match(integration, /deleteCachedItem/);
+  assert.match(integration, /notifications:/);
+  assert.match(integration, /spawnReader/);
+  assert.match(integration, /provider\.close\(\)/);
+  assert.doesNotMatch(integration, /src\/native|loadNativeBinding|NativeProviderHandle/);
+  assert.match(runner, /native:build:debug/);
+  assert.match(runner, /PROJFS_WINDOWS_TEST_ENTRY/);
 });

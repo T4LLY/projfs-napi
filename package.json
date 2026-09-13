@@ -8,7 +8,8 @@
     "test:conformance": "node --test tests/conformance/*.test.mjs",
     "test:native:unit": "cargo test --manifest-path native/Cargo.toml --lib",
     "native:build": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform --release",
-    "native:build:debug": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform"
+    "native:build:debug": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform",
+    "test:windows": "node tests/windows/run.mjs"
   },
   "napi": {
     "binaryName": "projfs_native"

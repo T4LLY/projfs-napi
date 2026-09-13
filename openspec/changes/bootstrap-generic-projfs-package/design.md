@@ -462,6 +462,16 @@ Provider lifecycle tests operate on the internal operation tracker and lifecycle
 
 Namespace verification adds explicit directory-enumeration session ownership on top of the existing enumeration, placeholder, hydration, and state tests. Notification verification fixes the stable-order, virtualization-root mapping, and mask-update eligibility rules in tests. These are unit contracts only; they do not substitute for the real-Windows ProjectedFSLib integration matrix required by task 7.2.
 
+### 32. Phase 26 real-Windows integration verification
+
+Task 7.2 is implemented as a Windows-only end-to-end suite that drives the public TypeScript API through actual filesystem operations beneath marked ProjFS virtualization roots. The suite builds the debug N-API addon, emits the TypeScript public layer into an isolated temporary directory, copies the matching addon beside that emitted layer, and then removes the temporary build after the test process exits. Non-Windows hosts skip this suite; Windows hosts do not replace ProjectedFSLib with mocks or a fake provider.
+
+The file-backed scenario covers root designation and provider start, real directory enumeration, data hydration from an independent local source path, `PrjGetOnDiskFileState`, cached placeholder update, cached-item deletion back to virtual state, rehydration, and idempotent shutdown. This intentionally exercises the same `FileBackingStore` and `Provider` public API that an application uses rather than calling the private native bridge directly.
+
+Notification verification registers a root mapping and performs real create, rename, and delete operations. The JavaScript handler deliberately resolves asynchronously so the test traverses `ERROR_IO_PENDING` and `PrjCompleteCommand` notification completion. A `PRE_DELETE` result returns `E_ACCESSDENIED` once and verifies that the filesystem operation is vetoed before a subsequent allowed retry.
+
+Cancellation verification uses a callback-backed file read whose JavaScript completion is deliberately held. The I/O is issued from a child process and that process is terminated while the provider callback is pending, matching the ProjectedFSLib cancellation condition for abandoned client I/O. The held host result is then settled late and a new read must still hydrate correctly, exercising the no-second-completion path. A second pending read is present while `Provider.close()` runs, and shutdown must retire the native command without waiting for the unresolved JavaScript content promise. This suite is the real-Windows counterpart to the deterministic command-state unit tests from Phase 25, not a replacement for them.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
@@ -488,4 +498,5 @@ This is a new repository, so there is no in-repository migration. After the stan
 - `PRJ_NOTIFICATION_CB`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nc-projectedfslib-prj_notification_cb
 - File-system operation notifications: https://learn.microsoft.com/en-us/windows/win32/projfs/file-system-operation-notifications
 - Asynchronous callback handling: https://learn.microsoft.com/en-us/windows/win32/projfs/asynchronous-callback-handling
+- `PRJ_CANCEL_COMMAND_CB`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nc-projectedfslib-prj_cancel_command_cb
 - `PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/ns-projectedfslib-prj_complete_command_extended_parameters
