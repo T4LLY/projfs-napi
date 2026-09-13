@@ -9,7 +9,10 @@ use crate::{
         DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
         record as record_diagnostic,
     },
-    namespace::{DirectoryEnumerations, EntryKind, HydrationChunk, HydrationError, HydrationPlan, PlaceholderInfo},
+    namespace::{
+        DirectoryEnumerations, EntryKind, HydrationChunk, HydrationError, HydrationPlan,
+        NamespaceEntry, PlaceholderInfo,
+    },
     windows::{
         CallbackData, DirectoryEntryBufferHandle, GuidValue, HResult, RequiredCallbacks,
         SearchExpression, E_FAIL, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
