@@ -56,8 +56,9 @@ use windows_sys::{
 
 use super::{
     error::{
-        E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INVALID_PARAMETER,
-        ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
+        E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INSUFFICIENT_BUFFER,
+        ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HResult,
+        ProjectedFsError, Result,
     },
     placeholder::{PlaceholderAuxiliaryData, PlaceholderInfoBuffer},
 };
@@ -66,6 +67,11 @@ use super::{
 pub(crate) struct GuidValue(u128);
 
 impl GuidValue {
+    #[cfg(test)]
+    pub(crate) const fn from_u128(value: u128) -> Self {
+        Self(value)
+    }
+
     fn from_guid(value: GUID) -> Self {
         Self(
             ((value.data1 as u128) << 96)
@@ -1444,7 +1450,10 @@ mod tests {
 
     #[test]
     fn utf16_input_rejects_interior_nul() {
-        let error = WideInput::from_str("a\0b", "value").expect_err("interior NUL");
+        let error = match WideInput::from_str("a\0b", "value") {
+            Ok(_) => panic!("interior NUL should be rejected"),
+            Err(error) => error,
+        };
         assert_eq!(error, ProjectedFsError::InteriorNul { field: "value" });
     }
 

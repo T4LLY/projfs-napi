@@ -64,6 +64,10 @@ fn exact_bytes<const N: usize>(buffer: Buffer, field: &str) -> ::napi::Result<[u
     })
 }
 
+fn resolve_unit(_: Env) -> ::napi::Result<()> {
+    Ok(())
+}
+
 #[napi(js_name = "NativeProvider")]
 pub struct NativeProviderHandle {
     lifecycle: Option<ProviderLifecycle>,
@@ -172,10 +176,10 @@ impl NativeProviderHandle {
             let drain = lifecycle.begin_operation_drain();
             thread::spawn(move || {
                 drain.wait();
-                deferred.resolve(|_| Ok(()));
+                deferred.resolve(resolve_unit);
             });
         } else {
-            deferred.resolve(|_| Ok(()));
+            deferred.resolve(resolve_unit);
         }
         Ok(promise)
     }

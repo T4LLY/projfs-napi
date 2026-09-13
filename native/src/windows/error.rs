@@ -56,7 +56,10 @@ pub(crate) enum ProjectedFsError {
 }
 
 impl ProjectedFsError {
-    pub(crate) fn from_hresult(operation: &'static str, value: i32) -> Result<(), Self> {
+    pub(crate) fn from_hresult(
+        operation: &'static str,
+        value: i32,
+    ) -> std::result::Result<(), Self> {
         let hresult = HResult::new(value);
         if hresult.is_failure() {
             Err(Self::HResult { operation, hresult })
