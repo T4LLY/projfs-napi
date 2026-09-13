@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "binding": {
+    "crate": "windows-sys",
+    "version": "0.61.2",
+    "feature": "Win32_Storage_ProjectedFileSystem"
+  },
+  "source": {
+    "module": "windows_sys::Win32::Storage::ProjectedFileSystem",
+    "functionCount": 19,
+    "callbackCount": 8
+  },
+  "functions": [
+    {
+      "name": "PrjAllocateAlignedBuffer",
+      "mapping": "native/src/namespace/hydration.rs via windows::VirtualizationContextRef::allocate_aligned_buffer"
+    },
+    {
+      "name": "PrjClearNegativePathCache",
+      "gap": "Windows wrapper exists, but no package operation exposes cache clearing and provider start cannot enable the negative-path cache yet"
+    },
+    {
+      "name": "PrjCompleteCommand",
+      "mapping": "native/src/provider/requests.rs and windows::VirtualizationContextRef completion helpers"
+    },
+    {
+      "name": "PrjDeleteFile",
+      "gap": "Native state operation exists, but it is not reachable through the public Provider API"
+    },
+    {
+      "name": "PrjDoesNameContainWildCards",
+      "mapping": "native/src/namespace/enumeration.rs search-expression handling"
+    },
+    {
+      "name": "PrjFileNameCompare",
+      "mapping": "native namespace ordering and native file-backing lookup"
+    },
+    {
+      "name": "PrjFileNameMatch",
+      "mapping": "native/src/namespace/enumeration.rs search-expression handling"
+    },
+    {
+      "name": "PrjFillDirEntryBuffer",
+      "mapping": "native/src/namespace/enumeration.rs through DirectoryEntryBufferHandle"
+    },
+    {
+      "name": "PrjFillDirEntryBuffer2",
+      "mapping": "native/src/namespace/enumeration.rs for entries carrying extended symlink information"
+    },
+    {
+      "name": "PrjFreeAlignedBuffer",
+      "mapping": "native aligned-buffer RAII drop path"
+    },
+    {
+      "name": "PrjGetOnDiskFileState",
+      "gap": "Native state inspection exists, but it is not reachable through the public Provider API"
+    },
+    {
+      "name": "PrjGetVirtualizationInstanceInfo",
+      "gap": "Write alignment is consumed internally for hydration, but full instance information is not exposed as a package operation"
+    },
+    {
+      "name": "PrjMarkDirectoryAsPlaceholder",
+      "gap": "Safe native wrapper exists, but root/directory designation is not exposed as a package operation"
+    },
+    {
+      "name": "PrjStartVirtualizing",
+      "gap": "Lifecycle is implemented, but Flags, PoolThreadCount, and ConcurrentThreadCount from PRJ_STARTVIRTUALIZING_OPTIONS are not configurable"
+    },
+    {
+      "name": "PrjStopVirtualizing",
+      "mapping": "native/src/provider/lifecycle.rs ordered Provider close"
+    },
+    {
+      "name": "PrjUpdateFileIfNeeded",
+      "gap": "Native cached-item update semantics exist, but they are not reachable through the public Provider API"
+    },
+    {
+      "name": "PrjWriteFileData",
+      "mapping": "native/src/namespace/hydration.rs ranged hydration"
+    },
+    {
+      "name": "PrjWritePlaceholderInfo",
+      "mapping": "native/src/namespace/placeholder.rs ordinary placeholder creation"
+    },
+    {
+      "name": "PrjWritePlaceholderInfo2",
+      "mapping": "native/src/namespace/placeholder.rs symbolic-link extended information"
+    }
+  ],
+  "callbacks": [
+    {
+      "name": "PRJ_START_DIRECTORY_ENUMERATION_CB",
+      "mapping": "native provider runtime creates an enumeration session"
+    },
+    {
+      "name": "PRJ_END_DIRECTORY_ENUMERATION_CB",
+      "mapping": "native provider runtime destroys an enumeration session"
+    },
+    {
+      "name": "PRJ_GET_DIRECTORY_ENUMERATION_CB",
+      "mapping": "native directory enumeration supports immediate and deferred backing results"
+    },
+    {
+      "name": "PRJ_GET_PLACEHOLDER_INFO_CB",
+      "mapping": "native placeholder lookup supports immediate and deferred backing results"
+    },
+    {
+      "name": "PRJ_GET_FILE_DATA_CB",
+      "mapping": "native hydration supports immediate and deferred ranged backing reads"
+    },
+    {
+      "name": "PRJ_QUERY_FILE_NAME_CB",
+      "gap": "PRJ_CALLBACKS.QueryFileNameCallback is currently unset"
+    },
+    {
+      "name": "PRJ_NOTIFICATION_CB",
+      "gap": "Native translation exists, but public Provider configuration does not yet register a notification handler; deferred notification completion is also not wired"
+    },
+    {
+      "name": "PRJ_CANCEL_COMMAND_CB",
+      "mapping": "native command coordinator owns cancellation and completion races"
+    }
+  ],
+  "capabilityFamilies": [
+    {
+      "id": "callback-data-flags",
+      "mapping": "ENUM_RESTART_SCAN and ENUM_RETURN_SINGLE_ENTRY are implemented by namespace enumeration"
+    },
+    {
+      "id": "placeholder-version-info",
+      "mapping": "exact 128-byte provider/content identifiers are preserved"
+    },
+    {
+      "id": "extended-info-symlink",
+      "mapping": "symlink extended information is supported for directory entries and placeholders"
+    },
+    {
+      "id": "file-state-and-update-flags",
+      "mapping": "native state model preserves placeholder/full/tombstone and update failure causes"
+    },
+    {
+      "id": "notification-values-and-masks",
+      "gap": "All notification values are translated natively, but the public notification registration/handler path is not connected"
+    },
+    {
+      "id": "complete-command-extended-parameters",
+      "gap": "Deferred enumeration uses extended completion; PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION is not yet mapped"
+    },
+    {
+      "id": "start-virtualizing-flags",
+      "gap": "PRJ_FLAG_USE_NEGATIVE_PATH_CACHE is not configurable"
+    },
+    {
+      "id": "start-virtualizing-thread-counts",
+      "gap": "PoolThreadCount and ConcurrentThreadCount are not configurable"
+    }
+  ]
+}

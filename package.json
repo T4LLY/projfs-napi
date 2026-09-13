@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "test:conformance": "node --test tests/conformance/*.test.mjs",
     "native:build": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform --release",
     "native:build:debug": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform"
   },

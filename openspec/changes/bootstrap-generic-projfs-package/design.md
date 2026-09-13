@@ -371,6 +371,14 @@ The callback adapter deliberately avoids a JavaScript/native strong-reference cy
 
 `src/native.ts` remains private and version-checks the native bridge. Phase 14 increments that private bridge version because provider start handles and native file-backed construction are now required by the TypeScript layer; this does not create a public versioned API. Notification value and mapping types are public in their Phase 1 ownership location, while operational notification registration/veto/mask APIs remain part of the full-surface capability work in task 6.
 
+### 22. Phase 16 pinned ProjectedFSLib conformance inventory
+
+The conformance baseline is machine-readable in `conformance/projectedfslib-windows-sys-0.61.2.json`. It inventories the callable provider surface exported by the pinned `windows-sys 0.61.2` `Win32_Storage_ProjectedFileSystem` binding: 19 ProjectedFSLib functions and 8 provider callback types.
+
+Every inventoried item is required to carry exactly one of two states: an implementation mapping or an explicit support gap. A gap is not treated as supported; it exists to prevent an omitted API from disappearing from the implementation plan. Capability-bearing option families that are not standalone functions or callbacks, including start flags/thread counts and extended command completion, are tracked beside the callable inventory.
+
+The conformance test also binds the inventory to the exact `windows-sys = =0.61.2` Cargo dependency. Changing that dependency without reviewing the inventory fails verification. This does not claim that Phase 16 closes the listed gaps; Phases under tasks 6.2-6.4 must convert each gap to a tested package mapping before full-support conformance is complete.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
