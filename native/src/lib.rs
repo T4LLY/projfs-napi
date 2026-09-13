@@ -1,6 +1,9 @@
 mod napi;
 
 #[cfg(windows)]
+mod namespace;
+
+#[cfg(windows)]
 mod provider;
 
 #[cfg(windows)]

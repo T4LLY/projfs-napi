@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    ffi::{OsString, c_void},
+    ffi::{OsStr, OsString, c_void},
     marker::PhantomData,
     os::windows::ffi::{OsStrExt, OsStringExt},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -17,9 +17,9 @@ use windows_sys::{
     Win32::Storage::ProjectedFileSystem::{
         PrjClearNegativePathCache, PrjDoesNameContainWildCards, PrjFileNameCompare,
         PrjFileNameMatch, PrjGetOnDiskFileState, PrjGetVirtualizationInstanceInfo,
-        PrjCompleteCommand, PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing,
+        PrjCompleteCommand, PrjFillDirEntryBuffer, PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing,
         PrjStopVirtualizing, PRJ_CALLBACKS, PRJ_CALLBACK_DATA, PRJ_DIR_ENTRY_BUFFER_HANDLE,
-        PRJ_FILE_STATE,
+        PRJ_FILE_BASIC_INFO, PRJ_FILE_STATE,
         PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_VERSION_INFO,
         PRJ_VIRTUALIZATION_INSTANCE_INFO,
     },
@@ -198,9 +198,92 @@ impl SearchExpression<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FileBasicInfo {
+    is_directory: bool,
+    file_size: i64,
+    creation_time: i64,
+    last_access_time: i64,
+    last_write_time: i64,
+    change_time: i64,
+    file_attributes: u32,
+}
+
+impl FileBasicInfo {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) const fn new(
+        is_directory: bool,
+        file_size: i64,
+        creation_time: i64,
+        last_access_time: i64,
+        last_write_time: i64,
+        change_time: i64,
+        file_attributes: u32,
+    ) -> Self {
+        Self {
+            is_directory,
+            file_size,
+            creation_time,
+            last_access_time,
+            last_write_time,
+            change_time,
+            file_attributes,
+        }
+    }
+
+    pub(crate) const fn is_directory(self) -> bool {
+        self.is_directory
+    }
+
+    pub(crate) const fn file_size(self) -> i64 {
+        self.file_size
+    }
+
+    pub(crate) const fn file_attributes(self) -> u32 {
+        self.file_attributes
+    }
+
+    fn to_raw(self) -> PRJ_FILE_BASIC_INFO {
+        PRJ_FILE_BASIC_INFO {
+            IsDirectory: self.is_directory,
+            FileSize: self.file_size,
+            CreationTime: self.creation_time,
+            LastAccessTime: self.last_access_time,
+            LastWriteTime: self.last_write_time,
+            ChangeTime: self.change_time,
+            FileAttributes: self.file_attributes,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DirectoryEntryFill {
+    Added,
+    InsufficientBuffer,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct DirectoryEntryBufferHandle {
     raw: PRJ_DIR_ENTRY_BUFFER_HANDLE,
+}
+
+impl DirectoryEntryBufferHandle {
+    pub(crate) fn fill_entry(
+        self,
+        file_name: &OsStr,
+        file_basic_info: FileBasicInfo,
+    ) -> Result<DirectoryEntryFill> {
+        let file_name = WideInput::from_os_str(file_name, "file_name")?;
+        let raw_info = file_basic_info.to_raw();
+        let hresult = unsafe {
+            PrjFillDirEntryBuffer(file_name.as_ptr(), &raw_info, self.raw)
+        };
+        if hresult == HResult::from_win32(ERROR_INSUFFICIENT_BUFFER).value() {
+            return Ok(DirectoryEntryFill::InsufficientBuffer);
+        }
+        ProjectedFsError::from_hresult("PrjFillDirEntryBuffer", hresult)?;
+        Ok(DirectoryEntryFill::Added)
+    }
 }
 
 pub(crate) trait RequiredCallbacks: Send + Sync + 'static {
@@ -401,9 +484,9 @@ pub(crate) fn get_on_disk_file_state(path: &Path) -> Result<FileState> {
     Ok(FileState(state))
 }
 
-pub(crate) fn compare_file_names(left: &str, right: &str) -> Result<Ordering> {
-    let left = WideInput::from_str(left, "left")?;
-    let right = WideInput::from_str(right, "right")?;
+pub(crate) fn compare_file_names(left: &OsStr, right: &OsStr) -> Result<Ordering> {
+    let left = WideInput::from_os_str(left, "left")?;
+    let right = WideInput::from_os_str(right, "right")?;
     Ok(match unsafe { PrjFileNameCompare(left.as_ptr(), right.as_ptr()) } {
         value if value < 0 => Ordering::Less,
         0 => Ordering::Equal,
@@ -411,14 +494,14 @@ pub(crate) fn compare_file_names(left: &str, right: &str) -> Result<Ordering> {
     })
 }
 
-pub(crate) fn file_name_matches(file_name: &str, pattern: &str) -> Result<bool> {
-    let file_name = WideInput::from_str(file_name, "file_name")?;
-    let pattern = WideInput::from_str(pattern, "pattern")?;
+pub(crate) fn file_name_matches(file_name: &OsStr, pattern: &OsStr) -> Result<bool> {
+    let file_name = WideInput::from_os_str(file_name, "file_name")?;
+    let pattern = WideInput::from_os_str(pattern, "pattern")?;
     Ok(unsafe { PrjFileNameMatch(file_name.as_ptr(), pattern.as_ptr()) })
 }
 
-pub(crate) fn name_contains_wildcards(file_name: &str) -> Result<bool> {
-    let file_name = WideInput::from_str(file_name, "file_name")?;
+pub(crate) fn name_contains_wildcards(file_name: &OsStr) -> Result<bool> {
+    let file_name = WideInput::from_os_str(file_name, "file_name")?;
     Ok(unsafe { PrjDoesNameContainWildCards(file_name.as_ptr()) })
 }
 
@@ -564,7 +647,11 @@ impl WideInput {
     }
 
     fn from_str(value: &str, field: &'static str) -> Result<Self> {
-        Self::from_units(value.encode_utf16().collect(), field)
+        Self::from_os_str(OsStr::new(value), field)
+    }
+
+    fn from_os_str(value: &OsStr, field: &'static str) -> Result<Self> {
+        Self::from_units(value.encode_wide().collect(), field)
     }
 
     fn from_units(mut units: Vec<u16>, field: &'static str) -> Result<Self> {

@@ -68,3 +68,32 @@ The public TypeScript API SHALL expose domain-neutral provider values and errors
 
 - **WHEN** a provider event or operation is delivered to TypeScript
 - **THEN** the consumer SHALL receive stable value data rather than native pointers or borrowed ProjectedFSLib structures
+
+### Requirement: Directory enumeration preserves ProjFS session semantics
+
+The native provider core SHALL maintain directory-enumeration state per ProjFS enumeration identifier, SHALL order names using ProjFS file-name collation, SHALL apply ProjFS search-expression matching, and SHALL resume enumeration without skipping the entry that did not fit in the previous directory-entry buffer.
+
+#### Scenario: First enumeration request omits restart flag
+
+- **WHEN** ProjFS issues the first directory-enumeration request for a session without `PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN`
+- **THEN** the provider SHALL nevertheless begin from the first matching entry and capture that request's search expression
+
+#### Scenario: Enumeration continues with a different search argument
+
+- **WHEN** a continuation request supplies a different search expression without the restart flag
+- **THEN** the provider SHALL continue using the search expression captured for that session
+
+#### Scenario: Enumeration is explicitly restarted
+
+- **WHEN** a request carries `PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN`
+- **THEN** the provider SHALL reset the enumeration cursor and capture the new search expression before returning entries
+
+#### Scenario: Directory-entry buffer fills after entries were emitted
+
+- **WHEN** `PrjFillDirEntryBuffer` reports insufficient space after at least one entry was emitted in the current callback
+- **THEN** the provider SHALL return success and retry the un-emitted entry on the next enumeration request
+
+#### Scenario: First entry cannot fit in directory-entry buffer
+
+- **WHEN** `PrjFillDirEntryBuffer` reports insufficient space before any entry was emitted in the current callback
+- **THEN** the provider SHALL return `HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)` and SHALL NOT advance past that entry

@@ -59,6 +59,13 @@ impl ProjectedFsError {
             Ok(())
         }
     }
+
+    pub(crate) const fn hresult(&self) -> Option<HResult> {
+        match self {
+            Self::HResult { hresult, .. } => Some(*hresult),
+            Self::InteriorNul { .. } | Self::InvalidNativeState { .. } => None,
+        }
+    }
 }
 
 impl fmt::Display for ProjectedFsError {

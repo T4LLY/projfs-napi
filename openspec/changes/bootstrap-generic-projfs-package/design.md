@@ -265,6 +265,24 @@ Shutdown ordering is extended as follows:
 
 No timeout is used to guess that an in-flight completion is safe to abandon. The context remains valid until completion ownership has been resolved, so shutdown cannot race a `PrjCompleteCommand` call against `PrjStopVirtualizing`. Extended completion parameters for asynchronous enumeration and notification callbacks remain in their owning later phases.
 
+### 13. Phase 6 directory enumeration
+
+`native/src/namespace/entry.rs` owns the native domain-neutral directory-entry value used by the provider core. Entry names remain Windows `OsString` values so the native layer does not narrow NTFS/ProjFS names through UTF-8. Enumeration entries are child names rather than paths, so empty names, `.`/`..`, embedded NULs, and path separators are rejected before they reach ProjectedFSLib. Basic metadata retains every `PRJ_FILE_BASIC_INFO` field without exposing that raw Win32 structure outside `native/src/windows/`.
+
+`native/src/namespace/enumeration.rs` owns one state record per ProjFS enumeration GUID. A session owns only its captured search expression, ProjFS-order bookmark, and completion state. It does not freeze a backing-store snapshot. Each GET operation accepts the directory entries resolved for that request, sorts them with `PrjFileNameCompare`, and resumes strictly after the last fully considered name. How entries are resolved therefore remains outside this phase, allowing the later backing abstraction to supply either native-file or callback-backed data without changing enumeration correctness or imposing an unstated snapshot policy.
+
+Enumeration follows the ProjectedFSLib contract exactly:
+
+1. the first `GET_DIRECTORY_ENUMERATION` call is treated as a restart even if the restart flag is absent;
+2. the search expression is captured on that first call and ignored on continuation calls;
+3. an explicit restart clears the bookmark and captures the new search expression;
+4. matching uses `PrjFileNameMatch` and ordering uses `PrjFileNameCompare`;
+5. an entry that does not fit remains the next entry to retry;
+6. insufficient buffer before any entry is emitted returns `ERROR_INSUFFICIENT_BUFFER`, while insufficient buffer after one or more emitted entries returns `S_OK`;
+7. the single-entry flag is honored by returning after one successfully emitted entry.
+
+`DirectoryEntryBufferHandle` remains a safe opaque wrapper in the Windows adapter. Only that adapter constructs `PRJ_FILE_BASIC_INFO` and calls `PrjFillDirEntryBuffer`; namespace code receives an `Added`/`InsufficientBuffer` result and never owns the native buffer. Extended directory information and symlink enumeration are intentionally left to the placeholder/extended-info phase rather than being partially implemented here.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

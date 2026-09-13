@@ -1,1 +1,8 @@
-// Reserved for the responsibility defined by OpenSpec; implemented in a later phase.
+mod entry;
+mod enumeration;
+mod hydration;
+mod placeholder;
+mod state;
+
+pub(crate) use entry::{EntryKind, EntryMetadata, NamespaceEntry, NamespaceEntryError};
+pub(crate) use enumeration::{DirectoryEnumerations, EnumerationError};

@@ -24,7 +24,10 @@
 
 - [x] 4.1 Implement provider lifecycle, callback instance ownership, ordered shutdown, and native error translation.
 - [x] 4.2 Implement asynchronous command registration, exactly-once completion, cancellation races, and shutdown races.
-- [ ] 4.3 Implement namespace enumeration, placeholder operations, file-data hydration, state inspection, update/delete behavior, and extended placeholder data in their dedicated modules.
+- [x] 4.3a Implement the domain-neutral namespace entry model and directory-enumeration session semantics, including ProjFS ordering, filtering, restart, and buffer-resume behavior.
+- [ ] 4.3b Implement placeholder creation/update and extended placeholder data in `namespace/placeholder.rs`.
+- [ ] 4.3c Implement file-data hydration in `namespace/hydration.rs`.
+- [ ] 4.3d Implement state inspection and update/delete behavior in `namespace/state.rs`.
 - [ ] 4.4 Implement notification mapping and provider event translation independently from N-API.
 
 ## 5. Backing implementations and TypeScript API
