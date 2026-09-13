@@ -13,7 +13,8 @@ if (process.platform !== "win32") {
 } else {
   const workspace = await mkdtemp(join(tmpdir(), "projfs-windows-integration-"));
   try {
-    await run(npmCommand(), ["run", "native:build:debug"], projectRoot);
+    const npm = npmInvocation();
+    await run(npm.command, [...npm.args, "run", "native:build:debug"], projectRoot);
 
     const sourceOutput = join(workspace, "src");
     const nativeOutput = join(workspace, "native");
@@ -59,8 +60,17 @@ if (process.platform !== "win32") {
   }
 }
 
-function npmCommand() {
-  return process.platform === "win32" ? "npm.cmd" : "npm";
+function npmInvocation() {
+  const npmExecPath = process.env.npm_execpath;
+  if (!npmExecPath) {
+    throw new Error(
+      "npm_execpath is unavailable; run the suite through `npm run test:windows`",
+    );
+  }
+  return {
+    command: process.execPath,
+    args: [npmExecPath],
+  };
 }
 
 function platformNativeBinary() {
