@@ -1,0 +1,7 @@
+node_modules/
+target/
+native/target/
+native/*.node
+native/*.dll
+native/*.pdb
+*.tsbuildinfo

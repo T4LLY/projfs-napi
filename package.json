@@ -1,0 +1,19 @@
+{
+  "name": "projfs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "native:build": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform --release",
+    "native:build:debug": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform"
+  },
+  "napi": {
+    "binaryName": "projfs_native"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.9.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  }
+}

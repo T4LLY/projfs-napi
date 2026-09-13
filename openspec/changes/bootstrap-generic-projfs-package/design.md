@@ -200,6 +200,16 @@ Phase 1 does not freeze every field of every feature-specific value. Placeholder
 
 There is no public `Projection` abstraction in the initial API. A running `Provider` already represents the ProjFS virtualization instance for one root; introducing a second lifecycle object would duplicate ownership without adding a distinct responsibility. If a later requirement demonstrates a separate lifecycle, that must be introduced by an explicit OpenSpec change.
 
+### 9. Phase 2 repository foundation
+
+The repository scaffold is intentionally non-publishable while the public npm package name and release policy remain undecided. The root `package.json` therefore uses a private working identity; it does not define the eventual public package name.
+
+The Rust crate is likewise an internal `cdylib` named `projfs-native` with `publish = false`. Its Phase 2 N-API surface contains only a private ABI/version handshake used by `src/native.ts` to prove the build/load boundary. Provider operations are not exposed through that handshake and remain owned by later phases.
+
+The TypeScript loader is private and accepts the napi-rs platform-tagged Windows binary name plus the untagged local-build binary name. No raw native binding is re-exported from `src/index.ts`.
+
+Production module paths from the repository layout are created in Phase 2, but modules owned by later phases contain no placeholder behavior. They reserve file ownership only, preventing the repository scaffold from silently implementing future provider semantics.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

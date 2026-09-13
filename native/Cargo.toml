@@ -1,0 +1,16 @@
+[package]
+name = "projfs-native"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3.12", default-features = false, features = ["napi8"] }
+napi-derive = "3.6"
+
+[build-dependencies]
+napi-build = "2.4"

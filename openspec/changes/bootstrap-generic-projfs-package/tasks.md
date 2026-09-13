@@ -9,9 +9,9 @@
 
 ## 2. Repository foundation
 
-- [ ] 2.1 Create the TypeScript package and Rust native crate using the file layout defined in `design.md`.
-- [ ] 2.2 Establish the N-API build/load boundary without introducing demand-runtime dependencies.
-- [ ] 2.3 Add package-level Windows test and example directories without implementing demand-runtime adapters.
+- [x] 2.1 Create the TypeScript package and Rust native crate using the file layout defined in `design.md`.
+- [x] 2.2 Establish the N-API build/load boundary without introducing demand-runtime dependencies.
+- [x] 2.3 Add package-level Windows test and example directories without implementing demand-runtime adapters.
 
 ## 3. Native provider core
 
