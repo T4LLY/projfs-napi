@@ -32,6 +32,7 @@ const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
 const nativeStateUrl = new URL("../../native/src/napi/state.rs", import.meta.url);
 const nativeProviderUrl = new URL("../../native/src/napi/provider.rs", import.meta.url);
 const nativeNotificationUrl = new URL("../../native/src/napi/notification.rs", import.meta.url);
+const nativeDiagnosticsUrl = new URL("../../native/src/napi/diagnostics.rs", import.meta.url);
 const providerNotificationRuntimeUrl = new URL(
   "../../native/src/provider/notification_runtime.rs",
   import.meta.url,
@@ -42,6 +43,7 @@ const providerLifecycleUrl = new URL("../../native/src/provider/lifecycle.rs", i
 const publicProviderUrl = new URL("../../src/provider.ts", import.meta.url);
 const publicEntryUrl = new URL("../../src/entry.ts", import.meta.url);
 const publicNotificationsUrl = new URL("../../src/notifications.ts", import.meta.url);
+const publicDiagnosticsUrl = new URL("../../src/diagnostics.ts", import.meta.url);
 const publicStateUrl = new URL("../../src/state.ts", import.meta.url);
 
 const expectedFunctions = [
@@ -408,4 +410,32 @@ test("phase 27 examples use only the public provider contract", async () => {
     assert.match(example, /from "\.\.\/\.\.\/src\/index\.js"/);
     assert.doesNotMatch(example, /src\/native|loadNativeBinding|NativeProviderHandle|demand-runtime/);
   }
+});
+
+
+test("provider diagnostics remain observational across native and public boundaries", async () => {
+  const [tasks, nativeDiagnostics, notificationRuntime, windowsProjfs, publicDiagnostics, publicProvider, integration] = await Promise.all([
+    readFile(openSpecTasksUrl, "utf8"),
+    readFile(nativeDiagnosticsUrl, "utf8"),
+    readFile(providerNotificationRuntimeUrl, "utf8"),
+    readFile(windowsProjfsUrl, "utf8"),
+    readFile(publicDiagnosticsUrl, "utf8"),
+    readFile(publicProviderUrl, "utf8"),
+    readFile(windowsIntegrationUrl, "utf8"),
+  ]);
+
+  assert.match(tasks, /- \[x\] 5\.6 Add optional best-effort provider diagnostics/);
+  assert.match(nativeDiagnostics, /ThreadsafeFunctionCallMode::NonBlocking/);
+  assert.match(nativeDiagnostics, /let _ = self\.callback\.call/);
+  assert.match(windowsProjfs, /DiagnosticStage::NativeCallbackEntered/);
+  assert.match(windowsProjfs, /DiagnosticStage::NativeCallbackReturned/);
+  assert.match(notificationRuntime, /DiagnosticStage::NotificationHandlerQueued/);
+  assert.match(notificationRuntime, /DiagnosticStage::NotificationCompletionIssued/);
+  assert.match(publicDiagnostics, /Diagnostics must never alter provider behavior/);
+  assert.match(publicDiagnostics, /Promise\.resolve\(options\.handler/);
+  assert.match(publicDiagnostics, /\.catch\(\(\) => \{\}\)/);
+  assert.match(publicProvider, /readonly diagnostics\?: DiagnosticOptions/);
+  assert.match(integration, /diagnosticCollector\(\)/);
+  assert.match(integration, /ProjFS diagnostics/);
+  assert.doesNotMatch(publicDiagnostics, /PRJ_CALLBACK_DATA|PRJ_DIR_ENTRY_BUFFER_HANDLE|napi_threadsafe_function/);
 });

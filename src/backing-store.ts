@@ -6,6 +6,7 @@ import {
   type NativeBackingError,
   type NativeBackingErrorKind,
   type NativeCallbackBackingHandle,
+  type NativeDiagnosticHandlerHandle,
   type NativeNotificationHandlerHandle,
   type NativeNotificationMapping,
   type NativeProviderHandle,
@@ -32,6 +33,7 @@ export interface BackingStartOptions {
   readonly concurrentThreadCount: number;
   readonly notificationHandler?: NativeNotificationHandlerHandle;
   readonly notificationMappings?: NativeNotificationMapping[];
+  readonly diagnosticHandler?: NativeDiagnosticHandlerHandle;
 }
 
 export interface StartedBackingStore {
@@ -115,6 +117,7 @@ export class CallbackBackingStore implements BackingStore {
         nativeOptions,
         options.notificationHandler,
         options.notificationMappings,
+        options.diagnosticHandler,
       ),
       retain: native,
       releaseEventLoop: () => native.releaseEventLoop(),

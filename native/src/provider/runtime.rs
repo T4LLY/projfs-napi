@@ -5,6 +5,10 @@ use crate::{
         BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
         DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
     },
+    diagnostics::{
+        DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
+        record as record_diagnostic,
+    },
     namespace::{DirectoryEnumerations, EntryKind, HydrationChunk, HydrationError, HydrationPlan, PlaceholderInfo},
     windows::{
         CallbackData, DirectoryEntryBufferHandle, GuidValue, HResult, RequiredCallbacks,
@@ -25,18 +29,35 @@ pub(crate) struct ProviderRuntime {
     backing: Arc<dyn BackingSource>,
     commands: Arc<CommandCoordinator>,
     enumerations: Arc<DirectoryEnumerations>,
+    diagnostics: Option<SharedDiagnosticSink>,
 }
 
 impl ProviderRuntime {
     pub(crate) fn new(
         backing: Arc<dyn BackingSource>,
         commands: Arc<CommandCoordinator>,
+        diagnostics: Option<SharedDiagnosticSink>,
     ) -> Self {
         Self {
             backing,
             commands,
             enumerations: Arc::new(DirectoryEnumerations::default()),
+            diagnostics,
         }
+    }
+
+    fn record_callback(
+        &self,
+        data: CallbackData<'_>,
+        stage: DiagnosticStage,
+        operation: DiagnosticOperation,
+    ) {
+        record_diagnostic(
+            &self.diagnostics,
+            DiagnosticEvent::new(stage, operation)
+                .with_command_id(data.command_id())
+                .with_path(data.file_path()),
+        );
     }
 
     fn register(&self, data: CallbackData<'_>) -> Result<AsyncCommand, HResult> {
@@ -104,9 +125,14 @@ impl ProviderRuntime {
 impl RequiredCallbacks for ProviderRuntime {
     fn start_directory_enumeration(
         &self,
-        _data: CallbackData<'_>,
+        data: CallbackData<'_>,
         enumeration_id: GuidValue,
     ) -> HResult {
+        self.record_callback(
+            data,
+            DiagnosticStage::ProviderRuntimeEntered,
+            DiagnosticOperation::StartDirectoryEnumeration,
+        );
         self.enumerations
             .start(enumeration_id)
             .map(|()| HResult::new(S_OK))
@@ -115,9 +141,14 @@ impl RequiredCallbacks for ProviderRuntime {
 
     fn end_directory_enumeration(
         &self,
-        _data: CallbackData<'_>,
+        data: CallbackData<'_>,
         enumeration_id: GuidValue,
     ) -> HResult {
+        self.record_callback(
+            data,
+            DiagnosticStage::ProviderRuntimeEntered,
+            DiagnosticOperation::EndDirectoryEnumeration,
+        );
         self.enumerations
             .end(enumeration_id)
             .map(|()| HResult::new(S_OK))
@@ -131,6 +162,11 @@ impl RequiredCallbacks for ProviderRuntime {
         search_expression: Option<SearchExpression<'_>>,
         buffer: DirectoryEntryBufferHandle,
     ) -> HResult {
+        self.record_callback(
+            data,
+            DiagnosticStage::ProviderRuntimeEntered,
+            DiagnosticOperation::GetDirectoryEnumeration,
+        );
         let path = match Self::callback_path(data) {
             Ok(path) => path,
             Err(error) => return error,
@@ -146,39 +182,103 @@ impl RequiredCallbacks for ProviderRuntime {
         let enumerations = self.enumerations.clone();
         let completion_search = search_expression.clone();
 
+        let diagnostics = self.diagnostics.clone();
+        let diagnostic_path = path.clone();
+        let diagnostic_command_id = data.command_id();
         let completion = BackingCompletion::new(move |result| {
             let _ = commands.complete_native(request_id, move |context, command_id| {
-                let hresult = match result {
-                    Ok(entries) => enumerations.fill(
-                        enumeration_id,
-                        flags,
-                        completion_search,
-                        entries,
-                        buffer,
-                    ),
-                    Err(error) => backing_error(error),
+                let (hresult, item_count) = match result {
+                    Ok(entries) => {
+                        let item_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+                        (
+                            enumerations.fill(
+                                enumeration_id,
+                                flags,
+                                completion_search,
+                                entries,
+                                buffer,
+                            ),
+                            Some(item_count),
+                        )
+                    }
+                    Err(error) => (backing_error(error), None),
                 };
+                let mut event = DiagnosticEvent::new(
+                    DiagnosticStage::BackingDispatchCompleted,
+                    DiagnosticOperation::GetDirectoryEnumeration,
+                )
+                .with_command_id(diagnostic_command_id)
+                .with_path(Some(diagnostic_path))
+                .with_hresult(hresult.value());
+                if let Some(item_count) = item_count {
+                    event = event.with_item_count(item_count);
+                }
+                record_diagnostic(&diagnostics, event);
                 context.complete_enumeration_command(command_id, hresult, buffer)
             });
         });
 
         match self.backing.enumerate_directory(
-            DirectoryEnumerationRequest::new(path),
+            DirectoryEnumerationRequest::new(path.clone()),
             completion,
         ) {
-            BackingDispatch::Complete(Ok(entries)) => self.enumerations.fill(
-                enumeration_id,
-                flags,
-                search_expression,
-                entries,
-                buffer,
-            ),
-            BackingDispatch::Complete(Err(error)) => backing_error(error),
-            BackingDispatch::Pending => HResult::from_win32(ERROR_IO_PENDING),
+            BackingDispatch::Complete(Ok(entries)) => {
+                let item_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+                let hresult = self.enumerations.fill(
+                    enumeration_id,
+                    flags,
+                    search_expression,
+                    entries,
+                    buffer,
+                );
+                record_diagnostic(
+                    &self.diagnostics,
+                    DiagnosticEvent::new(
+                        DiagnosticStage::BackingDispatchCompleted,
+                        DiagnosticOperation::GetDirectoryEnumeration,
+                    )
+                    .with_command_id(data.command_id())
+                    .with_path(Some(path))
+                    .with_hresult(hresult.value())
+                    .with_item_count(item_count),
+                );
+                hresult
+            }
+            BackingDispatch::Complete(Err(error)) => {
+                let hresult = backing_error(error);
+                record_diagnostic(
+                    &self.diagnostics,
+                    DiagnosticEvent::new(
+                        DiagnosticStage::BackingDispatchCompleted,
+                        DiagnosticOperation::GetDirectoryEnumeration,
+                    )
+                    .with_command_id(data.command_id())
+                    .with_path(Some(path))
+                    .with_hresult(hresult.value()),
+                );
+                hresult
+            }
+            BackingDispatch::Pending => {
+                record_diagnostic(
+                    &self.diagnostics,
+                    DiagnosticEvent::new(
+                        DiagnosticStage::BackingDispatchPending,
+                        DiagnosticOperation::GetDirectoryEnumeration,
+                    )
+                    .with_command_id(data.command_id())
+                    .with_path(Some(path)),
+                );
+                HResult::from_win32(ERROR_IO_PENDING)
+            }
         }
     }
 
     fn get_placeholder_info(&self, data: CallbackData<'_>) -> HResult {
+        self.record_callback(
+            data,
+            DiagnosticStage::ProviderRuntimeEntered,
+            DiagnosticOperation::GetPlaceholderInfo,
+        );
         let path = match Self::callback_path(data) {
             Ok(path) => path,
             Err(error) => return error,
@@ -210,6 +310,11 @@ impl RequiredCallbacks for ProviderRuntime {
         byte_offset: u64,
         length: u32,
     ) -> HResult {
+        self.record_callback(
+            data,
+            DiagnosticStage::ProviderRuntimeEntered,
+            DiagnosticOperation::GetFileData,
+        );
         let path = match Self::callback_path(data) {
             Ok(path) => path,
             Err(error) => return error,
@@ -267,6 +372,11 @@ impl RequiredCallbacks for ProviderRuntime {
     }
 
     fn query_file_name(&self, data: CallbackData<'_>) -> HResult {
+        self.record_callback(
+            data,
+            DiagnosticStage::ProviderRuntimeEntered,
+            DiagnosticOperation::QueryFileName,
+        );
         let path = match Self::callback_path(data) {
             Ok(path) => path,
             Err(error) => return error,

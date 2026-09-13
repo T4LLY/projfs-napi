@@ -74,6 +74,43 @@ export interface NativeNotificationRequest {
   triggeringProcessImageFileName?: string;
 }
 
+
+export type NativeDiagnosticStage =
+  | "NativeCallbackEntered"
+  | "NativeCallbackReturned"
+  | "ProviderRuntimeEntered"
+  | "BackingDispatchPending"
+  | "BackingDispatchCompleted"
+  | "NotificationRuntimeEntered"
+  | "NotificationHandlerQueued"
+  | "NotificationCompletionReceived"
+  | "NotificationCompletionIssued";
+
+export type NativeDiagnosticOperation =
+  | "StartDirectoryEnumeration"
+  | "EndDirectoryEnumeration"
+  | "GetDirectoryEnumeration"
+  | "GetPlaceholderInfo"
+  | "GetFileData"
+  | "QueryFileName"
+  | "Notification"
+  | "CancelCommand";
+
+export interface NativeDiagnosticEvent {
+  sequence: bigint;
+  stage: NativeDiagnosticStage;
+  operation: NativeDiagnosticOperation;
+  commandId?: number;
+  path?: string;
+  hresult?: number;
+  itemCount?: number;
+  notificationKind?: NativeNotificationKind;
+}
+
+export interface NativeDiagnosticHandlerHandle {
+  releaseEventLoop(): void;
+}
+
 export interface NativeNotificationHandlerResponse {
   hresult: number;
   maskMode?: NativeNotificationMaskMode;
@@ -183,6 +220,7 @@ export interface NativeCallbackBackingHandle {
     options: NativeProviderStartOptions,
     notificationHandler?: NativeNotificationHandlerHandle,
     notificationMappings?: NativeNotificationMapping[],
+    diagnosticHandler?: NativeDiagnosticHandlerHandle,
   ): NativeProviderHandle;
 }
 
@@ -198,6 +236,7 @@ export interface NativeFileBackingHandle {
     options: NativeProviderStartOptions,
     notificationHandler?: NativeNotificationHandlerHandle,
     notificationMappings?: NativeNotificationMapping[],
+    diagnosticHandler?: NativeDiagnosticHandlerHandle,
   ): NativeProviderHandle;
 }
 
@@ -213,6 +252,9 @@ interface NativeBinding {
   NativeNotificationHandler: new (
     callback: (request: NativeNotificationRequest) => void,
   ) => NativeNotificationHandlerHandle;
+  NativeDiagnosticHandler: new (
+    callback: (event: NativeDiagnosticEvent) => void,
+  ) => NativeDiagnosticHandlerHandle;
   markDirectoryAsPlaceholder(
     root: string,
     targetPath: string | undefined,
@@ -224,7 +266,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 10;
+const NATIVE_API_VERSION = 11;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

@@ -69,7 +69,7 @@ impl NativeNotificationKind {
         }
     }
 
-    const fn from_core(value: NotificationKind) -> Self {
+    pub(super) const fn from_core(value: NotificationKind) -> Self {
         match value {
             NotificationKind::FileOpened => Self::FileOpened,
             NotificationKind::NewFileCreated => Self::NewFileCreated,

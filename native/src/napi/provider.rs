@@ -8,6 +8,7 @@ use napi_derive::napi;
 
 use crate::{
     backing::BackingSource,
+    diagnostics::SharedDiagnosticSink,
     notification::NotificationRegistration,
     namespace::{delete_cached_item, update_cached_item},
     provider::{CommandCoordinator, ProviderLifecycle, ProviderRuntime},
@@ -197,9 +198,14 @@ pub(crate) fn start_provider(
     backing: Arc<dyn BackingSource>,
     options: NativeProviderStartOptions,
     notifications: Option<NotificationRegistration>,
+    diagnostics: Option<SharedDiagnosticSink>,
 ) -> ::napi::Result<NativeProviderHandle> {
     let commands = Arc::new(CommandCoordinator::default());
-    let runtime = Arc::new(ProviderRuntime::new(backing, commands.clone()));
+    let runtime = Arc::new(ProviderRuntime::new(
+        backing,
+        commands.clone(),
+        diagnostics.clone(),
+    ));
     let root = PathBuf::from(root);
     let lifecycle = match notifications {
         Some(notifications) => ProviderLifecycle::start_with_notifications(
@@ -208,8 +214,15 @@ pub(crate) fn start_provider(
             commands,
             options.into_core(),
             notifications,
+            diagnostics.clone(),
         ),
-        None => ProviderLifecycle::start(&root, runtime, commands, options.into_core()),
+        None => ProviderLifecycle::start(
+            &root,
+            runtime,
+            commands,
+            options.into_core(),
+            diagnostics.clone(),
+        ),
     }
     .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
     Ok(NativeProviderHandle {

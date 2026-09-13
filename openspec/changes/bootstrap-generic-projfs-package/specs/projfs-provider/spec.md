@@ -341,3 +341,22 @@ The native provider SHALL implement `PRJ_QUERY_FILE_NAME_CB` without creating a 
 
 - **WHEN** callback-backed placeholder lookup remains pending after `PRJ_QUERY_FILE_NAME_CB` returns
 - **THEN** the provider SHALL return `ERROR_IO_PENDING` and later complete that command exactly once through the existing command coordinator
+
+### Requirement: Native diagnostics do not alter provider state machines
+
+The native provider SHALL expose optional domain-neutral diagnostic stage events for callback-boundary, backing-dispatch, and notification-completion observation. Diagnostic delivery SHALL be best-effort and SHALL NOT change HRESULTs, command ownership, cancellation state, enumeration cursors, notification masks, or shutdown ordering.
+
+#### Scenario: Directory enumeration is traced
+
+- **WHEN** an enabled diagnostic sink observes `PRJ_GET_DIRECTORY_ENUMERATION_CB`
+- **THEN** it SHALL be able to distinguish native callback entry/return, provider-runtime entry, backing pending/completion, and the number of backing entries supplied on completion
+
+#### Scenario: Asynchronous notification is traced
+
+- **WHEN** an enabled diagnostic sink observes a notification that completes asynchronously
+- **THEN** it SHALL be able to distinguish native callback entry, notification-runtime translation, successful handler queueing, completion reception, `PrjCompleteCommand` issuance, and the callback's returned HRESULT
+
+#### Scenario: Diagnostic delivery fails
+
+- **WHEN** the diagnostic bridge cannot enqueue an event
+- **THEN** the native provider SHALL discard that diagnostic event and continue the original provider operation without substituting an error result

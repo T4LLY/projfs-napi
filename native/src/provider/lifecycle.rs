@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::{
+    diagnostics::SharedDiagnosticSink,
     notification::NotificationRegistration,
     windows::{
         ProjectedFsError, RequiredCallbacks, Result, StartVirtualizingOptions,
@@ -163,6 +164,7 @@ impl ProviderLifecycle {
         callbacks: Arc<dyn RequiredCallbacks>,
         commands: Arc<CommandCoordinator>,
         options: ProviderStartOptions,
+        diagnostics: Option<SharedDiagnosticSink>,
     ) -> Result<Self> {
         let context = start_virtualizing(
             root_path,
@@ -170,6 +172,7 @@ impl ProviderLifecycle {
             commands.clone(),
             options.into_native(),
             None,
+            diagnostics,
         )?;
         Ok(Self {
             state: LifecycleState::Running,
@@ -185,6 +188,7 @@ impl ProviderLifecycle {
         commands: Arc<CommandCoordinator>,
         options: ProviderStartOptions,
         notifications: NotificationRegistration,
+        diagnostics: Option<SharedDiagnosticSink>,
     ) -> Result<Self> {
         let context = start_virtualizing(
             root_path,
@@ -194,7 +198,9 @@ impl ProviderLifecycle {
             Some(ProviderNotificationRuntime::into_native_options(
                 notifications,
                 commands.clone(),
+                diagnostics.clone(),
             )),
+            diagnostics,
         )?;
         Ok(Self {
             state: LifecycleState::Running,

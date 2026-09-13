@@ -54,6 +54,10 @@ use windows_sys::{
     },
 };
 
+use crate::diagnostics::{
+    DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink, record as record_diagnostic,
+};
+
 use super::{
     error::{
         E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INSUFFICIENT_BUFFER,
@@ -913,6 +917,7 @@ struct CallbackInstance {
     callbacks: Arc<dyn RequiredCallbacks>,
     notifications: Option<Arc<dyn NativeNotificationCallbacks>>,
     commands: Arc<dyn CommandCallbacks>,
+    diagnostics: Option<SharedDiagnosticSink>,
     stopping: AtomicBool,
 }
 
@@ -921,11 +926,13 @@ impl CallbackInstance {
         callbacks: Arc<dyn RequiredCallbacks>,
         notifications: Option<Arc<dyn NativeNotificationCallbacks>>,
         commands: Arc<dyn CommandCallbacks>,
+        diagnostics: Option<SharedDiagnosticSink>,
     ) -> Self {
         Self {
             callbacks,
             notifications,
             commands,
+            diagnostics,
             stopping: AtomicBool::new(false),
         }
     }
@@ -1008,6 +1015,7 @@ pub(crate) fn start_virtualizing(
     commands: Arc<dyn CommandCallbacks>,
     options: StartVirtualizingOptions,
     notifications: Option<NativeNotificationOptions>,
+    diagnostics: Option<SharedDiagnosticSink>,
 ) -> Result<VirtualizationContext> {
     let root = WideInput::from_path(root_path, "root_path")?;
     let (notification_callbacks, notification_mappings) = match notifications {
@@ -1018,6 +1026,7 @@ pub(crate) fn start_virtualizing(
         callbacks,
         notification_callbacks,
         commands,
+        diagnostics,
     ));
     let instance_context = (&*callback_instance as *const CallbackInstance).cast::<c_void>();
     let raw_callbacks = PRJ_CALLBACKS {
@@ -1170,7 +1179,7 @@ unsafe extern "system" fn start_directory_enumeration_callback(
     data: *const PRJ_CALLBACK_DATA,
     enumeration_id: *const GUID,
 ) -> i32 {
-    invoke_required_callback(data, |instance, data| {
+    invoke_required_callback(data, DiagnosticOperation::StartDirectoryEnumeration, |instance, data| {
         let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
             return invalid_parameter();
         };
@@ -1184,7 +1193,7 @@ unsafe extern "system" fn end_directory_enumeration_callback(
     data: *const PRJ_CALLBACK_DATA,
     enumeration_id: *const GUID,
 ) -> i32 {
-    invoke_required_callback(data, |instance, data| {
+    invoke_required_callback(data, DiagnosticOperation::EndDirectoryEnumeration, |instance, data| {
         let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
             return invalid_parameter();
         };
@@ -1200,7 +1209,7 @@ unsafe extern "system" fn get_directory_enumeration_callback(
     search_expression: PCWSTR,
     buffer: PRJ_DIR_ENTRY_BUFFER_HANDLE,
 ) -> i32 {
-    invoke_required_callback(data, |instance, data| {
+    invoke_required_callback(data, DiagnosticOperation::GetDirectoryEnumeration, |instance, data| {
         let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
             return invalid_parameter();
         };
@@ -1225,7 +1234,7 @@ unsafe extern "system" fn get_directory_enumeration_callback(
 }
 
 unsafe extern "system" fn get_placeholder_info_callback(data: *const PRJ_CALLBACK_DATA) -> i32 {
-    invoke_required_callback(data, |instance, data| {
+    invoke_required_callback(data, DiagnosticOperation::GetPlaceholderInfo, |instance, data| {
         instance.callbacks.get_placeholder_info(data)
     })
 }
@@ -1235,13 +1244,13 @@ unsafe extern "system" fn get_file_data_callback(
     byte_offset: u64,
     length: u32,
 ) -> i32 {
-    invoke_required_callback(data, |instance, data| {
+    invoke_required_callback(data, DiagnosticOperation::GetFileData, |instance, data| {
         instance.callbacks.get_file_data(data, byte_offset, length)
     })
 }
 
 unsafe extern "system" fn query_file_name_callback(data: *const PRJ_CALLBACK_DATA) -> i32 {
-    invoke_required_callback(data, |instance, data| {
+    invoke_required_callback(data, DiagnosticOperation::QueryFileName, |instance, data| {
         instance.callbacks.query_file_name(data)
     })
 }
@@ -1253,7 +1262,7 @@ unsafe extern "system" fn notification_callback(
     destination_file_name: PCWSTR,
     operation_parameters: *mut PRJ_NOTIFICATION_PARAMETERS,
 ) -> i32 {
-    invoke_notification_callback(data, |instance, data| {
+    invoke_notification_callback(data, DiagnosticOperation::Notification, |instance, data| {
         let Some(callbacks) = instance.notifications.as_ref() else {
             return invalid_parameter();
         };
@@ -1297,20 +1306,23 @@ unsafe extern "system" fn notification_callback(
 
 unsafe fn invoke_notification_callback(
     data: *const PRJ_CALLBACK_DATA,
+    operation: DiagnosticOperation,
     invoke: impl FnOnce(&CallbackInstance, CallbackData<'_>) -> HResult,
 ) -> i32 {
-    invoke_tracked_callback(data, invoke)
+    invoke_tracked_callback(data, operation, invoke)
 }
 
 unsafe fn invoke_required_callback(
     data: *const PRJ_CALLBACK_DATA,
+    operation: DiagnosticOperation,
     invoke: impl FnOnce(&CallbackInstance, CallbackData<'_>) -> HResult,
 ) -> i32 {
-    invoke_tracked_callback(data, invoke)
+    invoke_tracked_callback(data, operation, invoke)
 }
 
 unsafe fn invoke_tracked_callback(
     data: *const PRJ_CALLBACK_DATA,
+    operation: DiagnosticOperation,
     invoke: impl FnOnce(&CallbackInstance, CallbackData<'_>) -> HResult,
 ) -> i32 {
     let Some(raw_data) = (unsafe { data.as_ref() }) else {
@@ -1320,20 +1332,49 @@ unsafe fn invoke_tracked_callback(
     let Some(instance) = (unsafe { instance.as_ref() }) else {
         return invalid_parameter().value();
     };
+    let callback_data = CallbackData { raw: raw_data };
+    record_diagnostic(
+        &instance.diagnostics,
+        DiagnosticEvent::new(DiagnosticStage::NativeCallbackEntered, operation)
+            .with_command_id(raw_data.CommandId)
+            .with_path(callback_data.file_path()),
+    );
     if !instance.accepts_work() {
-        return HResult::from_win32(ERROR_OPERATION_ABORTED).value();
+        let result = HResult::from_win32(ERROR_OPERATION_ABORTED).value();
+        record_diagnostic(
+            &instance.diagnostics,
+            DiagnosticEvent::new(DiagnosticStage::NativeCallbackReturned, operation)
+                .with_command_id(raw_data.CommandId)
+                .with_path(callback_data.file_path())
+                .with_hresult(result),
+        );
+        return result;
     }
 
     let command_id = raw_data.CommandId;
     if !instance.commands.callback_started(command_id) {
-        return invalid_parameter().value();
+        let result = invalid_parameter().value();
+        record_diagnostic(
+            &instance.diagnostics,
+            DiagnosticEvent::new(DiagnosticStage::NativeCallbackReturned, operation)
+                .with_command_id(command_id)
+                .with_path(callback_data.file_path())
+                .with_hresult(result),
+        );
+        return result;
     }
 
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        invoke(instance, CallbackData { raw: raw_data })
-    }))
-    .unwrap_or(HResult::new(E_FAIL));
-    instance.commands.callback_finished(command_id, result).value()
+    let result = catch_unwind(AssertUnwindSafe(|| invoke(instance, callback_data)))
+        .unwrap_or(HResult::new(E_FAIL));
+    let returned = instance.commands.callback_finished(command_id, result).value();
+    record_diagnostic(
+        &instance.diagnostics,
+        DiagnosticEvent::new(DiagnosticStage::NativeCallbackReturned, operation)
+            .with_command_id(command_id)
+            .with_path(callback_data.file_path())
+            .with_hresult(returned),
+    );
+    returned
 }
 
 unsafe extern "system" fn cancel_command_callback(data: *const PRJ_CALLBACK_DATA) {
@@ -1344,6 +1385,15 @@ unsafe extern "system" fn cancel_command_callback(data: *const PRJ_CALLBACK_DATA
     let Some(instance) = (unsafe { instance.as_ref() }) else {
         return;
     };
+    record_diagnostic(
+        &instance.diagnostics,
+        DiagnosticEvent::new(
+            DiagnosticStage::NativeCallbackEntered,
+            DiagnosticOperation::CancelCommand,
+        )
+        .with_command_id(raw_data.CommandId)
+        .with_path(CallbackData { raw: raw_data }.file_path()),
+    );
     let _ = catch_unwind(AssertUnwindSafe(|| {
         instance.commands.cancel_command(raw_data.CommandId);
     }));

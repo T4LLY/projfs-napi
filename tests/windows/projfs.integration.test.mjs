@@ -117,12 +117,33 @@ async function waitFor(predicate, message, timeoutMs = TIMEOUT_MS) {
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  throw new Error(message);
+  throw new Error(typeof message === "function" ? message() : message);
 }
 
 function relativeEquals(actual, expected) {
   return typeof actual === "string"
     && actual.replaceAll("/", "\\").toLowerCase() === expected.toLowerCase();
+}
+
+function diagnosticCollector() {
+  const events = [];
+  return {
+    events,
+    options: {
+      handler(event) {
+        events.push(event);
+      },
+    },
+    message(message) {
+      const trace = events
+        .slice()
+        .sort((left, right) => left.sequence < right.sequence ? -1 : left.sequence > right.sequence ? 1 : 0)
+        .map((event) => JSON.stringify(event, (_, value) =>
+          typeof value === "bigint" ? value.toString() : value))
+        .join("\n");
+      return `${message}\nProjFS diagnostics (${events.length} events):${trace ? `\n${trace}` : " <none>"}`;
+    },
+  };
 }
 
 function sliceRequest(content, request) {
@@ -152,6 +173,7 @@ async function stopChild(child) {
 test("real ProjFS lifecycle, enumeration, hydration, state, update, and delete", async () => {
   const current = await fixture();
   let provider;
+  const diagnostics = diagnosticCollector();
   try {
     const content = Buffer.from("file-backed hydration through ProjectedFSLib\n");
     const sourcePath = join(current.backing, "hello.bin");
@@ -164,6 +186,7 @@ test("real ProjFS lifecycle, enumeration, hydration, state, update, and delete",
         { path: "folder", entry: directoryEntry(0x20) },
         { path: "folder\\hello.txt", entry: projectedEntry, sourcePath },
       ]),
+      diagnostics: diagnostics.options,
     });
 
     const instance = provider.getInstanceInfo();
@@ -171,7 +194,11 @@ test("real ProjFS lifecycle, enumeration, hydration, state, update, and delete",
     assert.ok(Number.isInteger(instance.writeAlignment));
     assert.ok(instance.writeAlignment > 0);
 
-    assert.deepEqual(await readdir(current.root), ["folder"]);
+    assert.deepEqual(
+      await readdir(current.root),
+      ["folder"],
+      diagnostics.message("root enumeration did not project the backing directory"),
+    );
     assert.deepEqual(await readdir(join(current.root, "folder")), ["hello.txt"]);
 
     const projectedPath = join(current.root, "folder", "hello.txt");
@@ -229,6 +256,7 @@ test("real ProjFS lifecycle, enumeration, hydration, state, update, and delete",
 test("real ProjFS notifications route asynchronous completion and pre-operation veto", async () => {
   const current = await fixture();
   let provider;
+  const diagnostics = diagnosticCollector();
   try {
     const notifications = [];
     let vetoDelete = true;
@@ -236,6 +264,7 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
     provider = await createProvider({
       root: current.root,
       backing: new FileBackingStore([]),
+      diagnostics: diagnostics.options,
       notifications: {
         mappings: [{
           root: "",
@@ -260,13 +289,13 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
     await writeFile(created, "local file");
     await waitFor(
       () => notifications.some((event) => event.kind === "newFileCreated"),
-      "ProjFS did not deliver NEW_FILE_CREATED",
+      () => diagnostics.message("ProjFS did not deliver NEW_FILE_CREATED"),
     );
 
     await rename(created, renamed);
     await waitFor(
       () => notifications.some((event) => event.kind === "fileRenamed"),
-      "ProjFS did not deliver FILE_RENAMED",
+      () => diagnostics.message("ProjFS did not deliver FILE_RENAMED"),
     );
 
     await assert.rejects(unlink(renamed));
@@ -274,7 +303,7 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
       () => notifications.some(
         (event) => event.kind === "preDelete" && relativeEquals(event.path, "renamed.txt"),
       ),
-      "ProjFS did not deliver PRE_DELETE",
+      () => diagnostics.message("ProjFS did not deliver PRE_DELETE"),
     );
 
     vetoDelete = false;
@@ -283,7 +312,7 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
       () => notifications.filter(
         (event) => event.kind === "preDelete" && relativeEquals(event.path, "renamed.txt"),
       ).length >= 2,
-      "ProjFS did not deliver the allowed PRE_DELETE retry",
+      () => diagnostics.message("ProjFS did not deliver the allowed PRE_DELETE retry"),
     );
   } finally {
     await provider?.close();
