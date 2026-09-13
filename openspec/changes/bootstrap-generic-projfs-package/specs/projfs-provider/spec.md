@@ -189,3 +189,53 @@ The native provider core SHALL expose ProjFS on-disk state as domain-neutral val
 
 - **WHEN** a non-virtual cached item is deleted through the provider state API
 - **THEN** the package SHALL use `PrjDeleteFile` with the caller-selected allowances and SHALL leave backing-store ownership outside the state module
+
+
+### Requirement: Notification routing preserves ProjFS mapping and operation semantics
+
+The native provider core SHALL represent every notification kind exposed by the pinned ProjectedFSLib notification callback, SHALL configure notification mappings in the ordering required by ProjFS, and SHALL translate callback data into owned provider events without exposing `PRJ_NOTIFICATION`, `PRJ_NOTIFY_TYPES`, `PRJ_NOTIFICATION_PARAMETERS`, or borrowed native strings outside the Windows adapter.
+
+#### Scenario: Nested notification mappings are registered
+
+- **WHEN** notification mappings contain roots at different directory depths
+- **THEN** the Windows adapter SHALL pass deeper roots before their ancestors while preserving caller order for roots at the same depth
+
+#### Scenario: Notification mapping targets the virtualization root
+
+- **WHEN** a notification mapping uses the empty relative path
+- **THEN** the mapping SHALL target the virtualization root and SHALL NOT be rewritten to `.` or an absolute path
+
+#### Scenario: Notification mapping escapes the virtualization root
+
+- **WHEN** a notification mapping root is absolute or contains parent traversal
+- **THEN** the notification layer SHALL reject it before `PrjStartVirtualizing` is called
+
+#### Scenario: Notification handler has no explicit mappings
+
+- **WHEN** notification handling is enabled without custom notification mappings
+- **THEN** the Windows adapter SHALL omit the mapping array so ProjectedFSLib applies its documented default notification set
+
+#### Scenario: Pre-operation notification is vetoed
+
+- **WHEN** the provider handles `PRE_DELETE`, `PRE_RENAME`, `PRE_SET_HARDLINK`, or `FILE_PRE_CONVERT_TO_FULL` and returns a failing result
+- **THEN** the Windows adapter SHALL return that result to ProjectedFSLib without replacing it with a generic success or failure
+
+#### Scenario: Rename crosses the virtualization boundary
+
+- **WHEN** ProjectedFSLib represents the source or destination side of a rename or hardlink with an empty path
+- **THEN** notification translation SHALL preserve that empty path exactly rather than treating it as missing
+
+#### Scenario: Provider updates a supported notification mask
+
+- **WHEN** a synchronous `FILE_OPENED`, `NEW_FILE_CREATED`, `FILE_OVERWRITTEN`, or `FILE_RENAMED` handler returns a notification-mask update
+- **THEN** the Windows adapter SHALL write that mask only to the matching `PRJ_NOTIFICATION_PARAMETERS` member
+
+#### Scenario: Deleted-on-close reports prior modification
+
+- **WHEN** ProjectedFSLib delivers `FILE_HANDLE_CLOSED_FILE_DELETED`
+- **THEN** the translated event SHALL preserve the `IsFileModified` value supplied by ProjectedFSLib
+
+#### Scenario: Notification enters the command lifecycle
+
+- **WHEN** ProjectedFSLib invokes the notification callback
+- **THEN** its command identifier SHALL enter the same cancellation and shutdown ownership tracking used by other provider callbacks before provider notification code runs

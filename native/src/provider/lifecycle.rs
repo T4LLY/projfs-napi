@@ -1,7 +1,11 @@
 use std::{path::Path, sync::Arc};
 
-use crate::windows::{
-    RequiredCallbacks, Result, VirtualizationContext, VirtualizationContextRef, start_virtualizing,
+use crate::{
+    notification::NotificationRegistration,
+    windows::{
+        RequiredCallbacks, Result, VirtualizationContext, VirtualizationContextRef,
+        start_virtualizing,
+    },
 };
 
 use super::requests::CommandCoordinator;
@@ -25,7 +29,26 @@ impl ProviderLifecycle {
         callbacks: Arc<dyn RequiredCallbacks>,
         commands: Arc<CommandCoordinator>,
     ) -> Result<Self> {
-        let context = start_virtualizing(root_path, callbacks, commands.clone())?;
+        let context = start_virtualizing(root_path, callbacks, commands.clone(), None)?;
+        Ok(Self {
+            state: LifecycleState::Running,
+            context: Some(context),
+            commands,
+        })
+    }
+
+    pub(crate) fn start_with_notifications(
+        root_path: &Path,
+        callbacks: Arc<dyn RequiredCallbacks>,
+        commands: Arc<CommandCoordinator>,
+        notifications: NotificationRegistration,
+    ) -> Result<Self> {
+        let context = start_virtualizing(
+            root_path,
+            callbacks,
+            commands.clone(),
+            Some(notifications.into_native()),
+        )?;
         Ok(Self {
             state: LifecycleState::Running,
             context: Some(context),

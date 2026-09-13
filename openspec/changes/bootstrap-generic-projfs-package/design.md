@@ -315,6 +315,18 @@ Cached-item mutation is non-destructive by default. `UpdatePolicy::new()` maps t
 
 `PrjUpdateFileIfNeeded` accepts `PRJ_PLACEHOLDER_INFO` but no `PRJ_EXTENDED_INFO`. Consequently a cached update containing symlink extended information is rejected before the native call rather than silently discarding the target. Changing such extended information requires the item to become virtual again and to be recreated through the placeholder path; the state module does not invent an SDK operation that does not exist. `PrjDeleteFile` affects only the cached local item. Whether the same path continues to exist in a backing store remains the responsibility of the later backing implementation.
 
+### 17. Phase 10 notification mapping and event translation
+
+`native/src/notification/mapping.rs` owns domain-neutral notification kinds, event sets, mapping roots, and per-event mask updates. Mapping roots are relative to the virtualization root; the empty path is retained as the root mapping. Absolute roots and parent traversal are rejected rather than normalized. Before crossing the Windows boundary, mappings are stably ordered by descending path depth because ProjectedFSLib requires descendants to precede ancestors when mappings overlap.
+
+`native/src/windows/projfs.rs` remains the only owner of `PRJ_NOTIFICATION`, `PRJ_NOTIFY_TYPES`, `PRJ_NOTIFICATION_MAPPING`, `PRJ_NOTIFICATION_PARAMETERS`, and the raw notification callback signature. `PrjStartVirtualizing` receives notification mappings only through its start-options structure, and `PRJ_NOTIFICATION_CB` is installed only when a notification registration exists. UTF-16 mapping roots remain alive for the complete native start call and are never stored as borrowed pointers in provider-core values.
+
+`native/src/notification/event.rs` translates the callback into owned values: notification kind, command identifier, source path, optional destination path, file/directory identity, triggering-process metadata, and the deleted-on-close modification bit where ProjectedFSLib defines it. Empty strings are meaningful for rename operations that cross the virtualization-root boundary and therefore remain empty strings; only a null native pointer becomes `None`.
+
+Pre-delete, pre-rename, pre-hardlink, and pre-convert notifications retain their veto semantics by returning the provider-selected HRESULT unchanged. Synchronous mask updates are accepted only for the notification kinds whose `PRJ_NOTIFICATION_PARAMETERS` union member carries a mask (`FILE_OPENED`, `NEW_FILE_CREATED`, `FILE_OVERWRITTEN`, and `FILE_RENAMED`). Other events fail closed if a handler attempts to attach such an update rather than writing through the wrong union member.
+
+Notification callbacks enter the same command-entry/exit hooks as required provider callbacks. Consequently cancellation and shutdown cannot bypass Phase 5 ownership merely because an operation arrived through `PRJ_NOTIFICATION_CB`. This phase does not claim asynchronous notification-mask completion: a later callback-backed adapter may pend notifications using the existing command coordinator, but a mask returned after `ERROR_IO_PENDING` requires `PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS` and remains part of the phase that wires asynchronous host callbacks to completion.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

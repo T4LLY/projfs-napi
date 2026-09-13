@@ -28,7 +28,7 @@
 - [x] 4.3b Implement placeholder creation and extended placeholder information in `namespace/placeholder.rs`; keep on-disk update/delete behavior owned by 4.3d.
 - [x] 4.3c Implement file-data hydration in `namespace/hydration.rs`.
 - [x] 4.3d Implement state inspection and update/delete behavior in `namespace/state.rs`.
-- [ ] 4.4 Implement notification mapping and provider event translation independently from N-API.
+- [x] 4.4 Implement notification mapping and provider event translation independently from N-API.
 
 ## 5. Backing implementations and TypeScript API
 

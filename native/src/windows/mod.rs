@@ -9,8 +9,10 @@ pub(crate) use error::{
 pub(crate) use projfs::{
     AlignedBuffer, CachedItemMutationResult, CallbackData, CommandCallbacks,
     DirectoryEntryBufferHandle, DirectoryEntryFill, FileBasicInfo, FileState, GuidValue,
-    PlaceholderVersion, RequiredCallbacks, SearchExpression, UpdateFailureCauses, UpdateFlags,
-    VirtualizationContext, VirtualizationContextRef,
+    NativeNotification, NativeNotificationCallbacks, NativeNotificationKind, NativeNotificationMapping,
+    NativeNotificationMask, NativeNotificationOptions, NativeNotificationResponse, PlaceholderVersion,
+    RequiredCallbacks, SearchExpression, UpdateFailureCauses, UpdateFlags, VirtualizationContext,
+    VirtualizationContextRef,
     VirtualizationInstanceId, VirtualizationInstanceInfo, compare_file_names, file_name_matches,
     get_on_disk_file_state, mark_directory_as_placeholder, name_contains_wildcards,
     start_virtualizing,

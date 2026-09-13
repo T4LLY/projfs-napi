@@ -4,6 +4,9 @@ mod napi;
 mod namespace;
 
 #[cfg(windows)]
+mod notification;
+
+#[cfg(windows)]
 mod provider;
 
 #[cfg(windows)]
