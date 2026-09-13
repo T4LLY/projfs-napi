@@ -5,7 +5,7 @@ mod placeholder;
 mod state;
 
 pub(crate) use entry::{EntryKind, EntryMetadata, NamespaceEntry};
-pub(crate) use enumeration::DirectoryEnumerations;
+pub(crate) use enumeration::{DirectoryEnumerations, EnumerationFillOutcome};
 pub(crate) use hydration::{HydrationChunk, HydrationError, HydrationPlan};
 pub(crate) use placeholder::PlaceholderInfo;
 

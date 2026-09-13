@@ -10,7 +10,7 @@ use crate::{
         record as record_diagnostic,
     },
     namespace::{
-        DirectoryEnumerations, EntryKind, HydrationChunk, HydrationError, HydrationPlan,
+        DirectoryEnumerations, EntryKind, EnumerationFillOutcome, HydrationChunk, HydrationError, HydrationPlan,
         NamespaceEntry, PlaceholderInfo,
     },
     windows::{
@@ -184,27 +184,26 @@ impl RequiredCallbacks for ProviderRuntime {
         let commands = self.commands.clone();
         let enumerations = self.enumerations.clone();
         let completion_search = search_expression.clone();
+        let completion_diagnostic_search = search_expression.clone();
 
         let diagnostics = self.diagnostics.clone();
         let diagnostic_path = path.clone();
         let diagnostic_command_id = data.command_id();
         let completion = BackingCompletion::<Vec<NamespaceEntry>>::new(move |result| {
             let _ = commands.complete_native(request_id, move |context, command_id| {
-                let (hresult, item_count) = match result {
+                let (hresult, item_count, fill_outcome) = match result {
                     Ok(entries) => {
                         let item_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-                        (
-                            enumerations.fill(
-                                enumeration_id,
-                                flags,
-                                completion_search,
-                                entries,
-                                buffer,
-                            ),
-                            Some(item_count),
-                        )
+                        let outcome: EnumerationFillOutcome = enumerations.fill(
+                            enumeration_id,
+                            flags,
+                            completion_search,
+                            entries,
+                            buffer,
+                        );
+                        (outcome.hresult(), Some(item_count), Some(outcome))
                     }
-                    Err(error) => (backing_error(error), None),
+                    Err(error) => (backing_error(error), None, None),
                 };
                 let mut event = DiagnosticEvent::new(
                     DiagnosticStage::BackingDispatchCompleted,
@@ -212,9 +211,18 @@ impl RequiredCallbacks for ProviderRuntime {
                 )
                 .with_command_id(diagnostic_command_id)
                 .with_path(Some(diagnostic_path))
-                .with_hresult(hresult.value());
+                .with_hresult(hresult.value())
+                .with_callback_flags(flags)
+                .with_search_expression(completion_diagnostic_search);
                 if let Some(item_count) = item_count {
                     event = event.with_item_count(item_count);
+                }
+                if let Some(outcome) = fill_outcome {
+                    event = event.with_enumeration_fill(
+                        outcome.matched_item_count(),
+                        outcome.projected_item_count(),
+                        outcome.buffer_full(),
+                    );
                 }
                 record_diagnostic(&diagnostics, event);
                 context.complete_enumeration_command(command_id, hresult, buffer)
@@ -227,13 +235,15 @@ impl RequiredCallbacks for ProviderRuntime {
         ) {
             BackingDispatch::Complete(Ok(entries)) => {
                 let item_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-                let hresult = self.enumerations.fill(
+                let diagnostic_search = search_expression.clone();
+                let outcome: EnumerationFillOutcome = self.enumerations.fill(
                     enumeration_id,
                     flags,
                     search_expression,
                     entries,
                     buffer,
                 );
+                let hresult = outcome.hresult();
                 record_diagnostic(
                     &self.diagnostics,
                     DiagnosticEvent::new(
@@ -243,7 +253,14 @@ impl RequiredCallbacks for ProviderRuntime {
                     .with_command_id(data.command_id())
                     .with_path(Some(path))
                     .with_hresult(hresult.value())
-                    .with_item_count(item_count),
+                    .with_item_count(item_count)
+                    .with_callback_flags(flags)
+                    .with_search_expression(diagnostic_search)
+                    .with_enumeration_fill(
+                        outcome.matched_item_count(),
+                        outcome.projected_item_count(),
+                        outcome.buffer_full(),
+                    ),
                 );
                 hresult
             }

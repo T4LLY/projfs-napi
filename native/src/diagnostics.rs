@@ -35,6 +35,11 @@ pub(crate) struct DiagnosticEvent {
     path: Option<OsString>,
     hresult: Option<i32>,
     item_count: Option<u32>,
+    callback_flags: Option<i32>,
+    search_expression: Option<OsString>,
+    matched_item_count: Option<u32>,
+    projected_item_count: Option<u32>,
+    buffer_full: Option<bool>,
     notification_kind: Option<NotificationKind>,
 }
 
@@ -47,6 +52,11 @@ impl DiagnosticEvent {
             path: None,
             hresult: None,
             item_count: None,
+            callback_flags: None,
+            search_expression: None,
+            matched_item_count: None,
+            projected_item_count: None,
+            buffer_full: None,
             notification_kind: None,
         }
     }
@@ -68,6 +78,28 @@ impl DiagnosticEvent {
 
     pub(crate) const fn with_item_count(mut self, item_count: u32) -> Self {
         self.item_count = Some(item_count);
+        self
+    }
+
+    pub(crate) const fn with_callback_flags(mut self, callback_flags: i32) -> Self {
+        self.callback_flags = Some(callback_flags);
+        self
+    }
+
+    pub(crate) fn with_search_expression(mut self, search_expression: Option<OsString>) -> Self {
+        self.search_expression = search_expression;
+        self
+    }
+
+    pub(crate) const fn with_enumeration_fill(
+        mut self,
+        matched_item_count: u32,
+        projected_item_count: u32,
+        buffer_full: bool,
+    ) -> Self {
+        self.matched_item_count = Some(matched_item_count);
+        self.projected_item_count = Some(projected_item_count);
+        self.buffer_full = Some(buffer_full);
         self
     }
 
@@ -98,6 +130,26 @@ impl DiagnosticEvent {
 
     pub(crate) const fn item_count(&self) -> Option<u32> {
         self.item_count
+    }
+
+    pub(crate) const fn callback_flags(&self) -> Option<i32> {
+        self.callback_flags
+    }
+
+    pub(crate) fn search_expression(&self) -> Option<&OsString> {
+        self.search_expression.as_ref()
+    }
+
+    pub(crate) const fn matched_item_count(&self) -> Option<u32> {
+        self.matched_item_count
+    }
+
+    pub(crate) const fn projected_item_count(&self) -> Option<u32> {
+        self.projected_item_count
+    }
+
+    pub(crate) const fn buffer_full(&self) -> Option<bool> {
+        self.buffer_full
     }
 
     pub(crate) const fn notification_kind(&self) -> Option<NotificationKind> {
