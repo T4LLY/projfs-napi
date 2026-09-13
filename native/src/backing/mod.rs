@@ -193,10 +193,6 @@ impl BackingError {
     pub(crate) const fn kind(&self) -> BackingErrorKind {
         self.kind
     }
-
-    pub(crate) fn message(&self) -> &str {
-        &self.message
-    }
 }
 
 impl fmt::Display for BackingError {
@@ -296,7 +292,6 @@ mod tests {
     fn backing_errors_remain_domain_values() {
         let error = BackingError::new(BackingErrorKind::Unavailable, "source unavailable");
         assert_eq!(error.kind(), BackingErrorKind::Unavailable);
-        assert_eq!(error.message(), "source unavailable");
         assert_eq!(error.to_string(), "source unavailable");
     }
 }

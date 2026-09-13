@@ -224,10 +224,10 @@ mod tests {
     #[test]
     fn metadata_maps_without_losing_projfs_fields() {
         let metadata = EntryMetadata::new(EntryKind::File, 42, 1, 2, 3, 4, 0x21).expect("metadata");
-        let raw = metadata.to_file_basic_info();
-        assert!(!raw.is_directory());
-        assert_eq!(raw.file_size(), 42);
-        assert_eq!(raw.file_attributes(), 0x21);
+        let raw = metadata.to_file_basic_info().to_raw();
+        assert!(!raw.IsDirectory);
+        assert_eq!(raw.FileSize, 42);
+        assert_eq!(raw.FileAttributes, 0x21);
     }
 
     #[test]

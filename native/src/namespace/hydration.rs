@@ -56,26 +56,6 @@ impl HydrationPlan {
         })
     }
 
-    pub(crate) const fn requested_offset(self) -> u64 {
-        self.requested_offset
-    }
-
-    pub(crate) const fn requested_length(self) -> u32 {
-        self.requested_length
-    }
-
-    pub(crate) const fn write_start(self) -> u64 {
-        self.write_start
-    }
-
-    pub(crate) const fn write_end(self) -> u64 {
-        self.write_end
-    }
-
-    pub(crate) const fn write_alignment(self) -> u32 {
-        self.write_alignment
-    }
-
     pub(crate) fn chunks(
         self,
         max_write_length: u32,
@@ -234,25 +214,25 @@ mod tests {
     #[test]
     fn aligned_request_keeps_requested_range() {
         let plan = HydrationPlan::new(4096, 4096, 16384, 4096).expect("plan");
-        assert_eq!(plan.requested_offset(), 4096);
-        assert_eq!(plan.requested_length(), 4096);
-        assert_eq!(plan.write_start(), 4096);
-        assert_eq!(plan.write_end(), 8192);
-        assert_eq!(plan.write_alignment(), 4096);
+        assert_eq!(plan.requested_offset, 4096);
+        assert_eq!(plan.requested_length, 4096);
+        assert_eq!(plan.write_start, 4096);
+        assert_eq!(plan.write_end, 8192);
+        assert_eq!(plan.write_alignment, 4096);
     }
 
     #[test]
     fn unaligned_request_expands_to_cover_alignment() {
         let plan = HydrationPlan::new(5000, 1000, 16384, 4096).expect("plan");
-        assert_eq!(plan.write_start(), 4096);
-        assert_eq!(plan.write_end(), 8192);
+        assert_eq!(plan.write_start, 4096);
+        assert_eq!(plan.write_end, 8192);
     }
 
     #[test]
     fn final_write_may_end_unaligned_at_eof() {
         let plan = HydrationPlan::new(5000, 4000, 9000, 4096).expect("plan");
-        assert_eq!(plan.write_start(), 4096);
-        assert_eq!(plan.write_end(), 9000);
+        assert_eq!(plan.write_start, 4096);
+        assert_eq!(plan.write_end, 9000);
 
         let chunks = plan.chunks(8192).expect("chunks").collect::<Vec<_>>();
         assert_eq!(
@@ -286,7 +266,7 @@ mod tests {
     #[test]
     fn alignment_rounding_near_u64_max_caps_at_eof() {
         let plan = HydrationPlan::new(u64::MAX - 10, 5, u64::MAX, 4096).expect("plan");
-        assert_eq!(plan.write_end(), u64::MAX);
+        assert_eq!(plan.write_end, u64::MAX);
     }
 
     #[test]
@@ -340,8 +320,8 @@ mod tests {
     #[test]
     fn zero_length_request_requires_no_write() {
         let plan = HydrationPlan::new(42, 0, 100, 4096).expect("plan");
-        assert_eq!(plan.write_start(), 42);
-        assert_eq!(plan.write_end(), 42);
+        assert_eq!(plan.write_start, 42);
+        assert_eq!(plan.write_end, 42);
         assert!(plan.chunks(0).expect("empty chunks").next().is_none());
     }
 }

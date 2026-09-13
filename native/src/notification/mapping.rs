@@ -1,7 +1,4 @@
-use std::{
-    ffi::OsStr,
-    path::{Component, Path, PathBuf},
-};
+use std::path::{Component, Path, PathBuf};
 
 use crate::windows::{NativeNotificationKind, NativeNotificationMapping, NativeNotificationMask};
 
@@ -234,6 +231,8 @@ fn validate_relative_root(root: &Path) -> Result<(), NotificationMappingError> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
     #[test]
