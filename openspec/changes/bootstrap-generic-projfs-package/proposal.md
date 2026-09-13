@@ -19,6 +19,7 @@ The existing ProjFS implementation is coupled to demand-runtime even though the 
 ### New Capabilities
 
 - `projfs-provider`: Standalone Node.js/TypeScript access to a complete, application-independent Windows ProjFS provider implementation.
+- `projfs-public-api`: Stable domain-neutral TypeScript boundary for provider lifecycle, namespace values, backing modes, notifications, and package errors.
 
 ### Modified Capabilities
 

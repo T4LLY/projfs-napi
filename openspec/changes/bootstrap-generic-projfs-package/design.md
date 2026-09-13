@@ -4,7 +4,7 @@
 
 See `proposal.md` for motivation. The existing demand-runtime implementation proves the basic Rust/napi-rs ProjFS approach, but its public model is coupled to demand-runtime concepts. This repository starts from a generic provider boundary instead of preserving that coupling.
 
-The behavioral contract is defined in `specs/projfs-provider/spec.md`. This design defines the initial architecture and file layout only; demand-runtime migration is intentionally external.
+The provider behavioral contract is defined in `specs/projfs-provider/spec.md`; the stable TypeScript boundary is defined in `specs/projfs-public-api/spec.md`. This design defines the architecture and file ownership behind those contracts; demand-runtime migration is intentionally external.
 
 ## Goals / Non-Goals
 
@@ -176,6 +176,29 @@ If a module begins accumulating responsibilities from another listed area, split
 "Full support" is defined against the provider-facing ProjectedFSLib API surface present in the Windows SDK pinned by the package build. A Windows integration/conformance suite must track that surface explicitly. SDK upgrades are not complete until the conformance mapping is reviewed and updated.
 
 This avoids an ambiguous claim of perpetual support for future Windows APIs while preventing silent omission of APIs in the SDK the package actually targets.
+
+### 8. Phase 1 public API boundary
+
+The package exposes one public provider handle per virtualization root. The public boundary is intentionally small; feature-specific operations are added by the later capability specifications without leaking Win32 callback structures into the API.
+
+The Phase 1 public symbol ownership is fixed as follows:
+
+| Symbol | Owner | Responsibility |
+| --- | --- | --- |
+| `createProvider` | `src/provider.ts` | Create and start a provider for one virtualization root and return its lifecycle handle. |
+| `Provider` | `src/provider.ts` | Own the running provider lifetime and package-level provider operations. |
+| `ProviderOptions` | `src/provider.ts` | Supply the virtualization root, backing implementation, and provider configuration. |
+| `Entry`, `EntryMetadata` | `src/entry.ts` | Represent domain-neutral projected namespace and metadata values. |
+| `BackingStore`, `CallbackBackingStore` | `src/backing-store.ts` | Describe the host-backed namespace/content contract without Win32 or N-API values. |
+| `FileBackingStore` | `src/file-backing-store.ts` | Configure the optimized native local-file-backed path. |
+| `Notification`, `NotificationMapping` | `src/notifications.ts` | Represent stable notification values and mapping configuration. |
+| `ProjFsError` | `src/errors.ts` | Represent stable package errors with native details translated behind the boundary. |
+
+`src/index.ts` is the only package entry point and re-exports the supported public symbols. `src/native.ts` is private package infrastructure and MUST NOT be exported from `src/index.ts`.
+
+Phase 1 does not freeze every field of every feature-specific value. Placeholder version identifiers, extended metadata, notification payload variants, file-state values, and update/delete options are defined by the later capability specifications that implement those ProjFS surfaces. Those additions MUST fit the ownership above rather than creating a second public abstraction for the same responsibility.
+
+There is no public `Projection` abstraction in the initial API. A running `Provider` already represents the ProjFS virtualization instance for one root; introducing a second lifecycle object would duplicate ownership without adding a distinct responsibility. If a later requirement demonstrates a separate lifecycle, that must be introduced by an explicit OpenSpec change.
 
 ## Risks / Trade-offs
 
