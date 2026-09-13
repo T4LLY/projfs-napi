@@ -8,6 +8,9 @@ const inventoryUrl = new URL(
 );
 const cargoUrl = new URL("../../native/Cargo.toml", import.meta.url);
 
+const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
+const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
+
 const expectedFunctions = [
   "PrjAllocateAlignedBuffer",
   "PrjClearNegativePathCache",
@@ -109,4 +112,22 @@ test("phase 17 provider-start and query capabilities are mapped", async () => {
     assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
     assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
   }
+});
+
+
+test("private TypeScript and Rust native API versions stay synchronized", async () => {
+  const [nativeLib, nativeLoader] = await Promise.all([
+    readFile(nativeLibUrl, "utf8"),
+    readFile(nativeLoaderUrl, "utf8"),
+  ]);
+
+  const rustMatch = nativeLib.match(/NATIVE_API_VERSION:\s*u32\s*=\s*(\d+)\s*;/);
+  const tsMatch = nativeLoader.match(/NATIVE_API_VERSION\s*=\s*(\d+)\s*;/);
+  assert.ok(rustMatch, "Rust native API version constant must be present");
+  assert.ok(tsMatch, "TypeScript native API version constant must be present");
+  assert.equal(
+    rustMatch[1],
+    tsMatch[1],
+    "changing the private native bridge requires bumping both Rust and TypeScript versions",
+  );
 });

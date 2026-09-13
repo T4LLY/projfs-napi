@@ -36,6 +36,7 @@
 - [x] 5.2 Implement native local-file backing with direct ranged reads in Rust.
 - [x] 5.3 Implement the N-API callback-backed adapter without making provider/core modules depend on N-API.
 - [x] 5.4 Implement the public TypeScript provider, entry, backing-store, notification, and error APIs.
+- [x] 5.5 Keep the private Rust/TypeScript native bridge version synchronized and verify that invariant in conformance tests.
 
 ## 6. Full ProjFS surface
 

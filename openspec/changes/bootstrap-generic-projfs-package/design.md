@@ -387,6 +387,10 @@ The conformance test also binds the inventory to the exact `windows-sys = =0.61.
 
 Negative-path caching is paired with a public `Provider.clearNegativePathCache()` operation. Enabling `PRJ_FLAG_USE_NEGATIVE_PATH_CACHE` without exposing `PrjClearNegativePathCache` would leave dynamic backing stores unable to invalidate prior not-found results, so the two capabilities are intentionally delivered together. The cache-clear call remains provider-instance scoped and fails after close rather than retaining a dead virtualization context.
 
+### 24. Phase 18 private native bridge version synchronization
+
+The TypeScript loader and Rust addon share one private `NATIVE_API_VERSION` handshake. Any native bridge shape change must advance both constants together. A mismatch is a hard load failure by design, so conformance verification reads both source declarations and fails when they diverge. This keeps the private bridge strict without making it a public package versioning contract.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
