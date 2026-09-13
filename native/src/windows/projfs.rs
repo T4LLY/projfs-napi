@@ -1062,6 +1062,37 @@ pub(crate) fn start_virtualizing(
             detail: "notification mapping count exceeds the native u32 limit",
         }
     })?;
+    let notification_callback_registered = callback_instance.notifications.is_some();
+    if notification_mappings.is_empty() {
+        record_diagnostic(
+            &callback_instance.diagnostics,
+            DiagnosticEvent::new(
+                DiagnosticStage::ProviderStartConfigured,
+                DiagnosticOperation::StartProvider,
+            )
+            .with_notification_registration(
+                notification_mapping_count,
+                None,
+                notification_callback_registered,
+            ),
+        );
+    } else {
+        for mapping in &notification_mappings {
+            record_diagnostic(
+                &callback_instance.diagnostics,
+                DiagnosticEvent::new(
+                    DiagnosticStage::ProviderStartConfigured,
+                    DiagnosticOperation::StartProvider,
+                )
+                .with_path(Some(mapping.root.clone()))
+                .with_notification_registration(
+                    notification_mapping_count,
+                    Some(mapping.mask.raw()),
+                    notification_callback_registered,
+                ),
+            );
+        }
+    }
     let mut start_options = PRJ_STARTVIRTUALIZING_OPTIONS::default();
     start_options.Flags = if options.use_negative_path_cache {
         PRJ_FLAG_USE_NEGATIVE_PATH_CACHE
@@ -1092,6 +1123,19 @@ pub(crate) fn start_virtualizing(
             &mut context,
         )
     };
+    record_diagnostic(
+        &callback_instance.diagnostics,
+        DiagnosticEvent::new(
+            DiagnosticStage::ProviderStartCompleted,
+            DiagnosticOperation::StartProvider,
+        )
+        .with_hresult(hresult)
+        .with_notification_registration(
+            notification_mapping_count,
+            None,
+            notification_callback_registered,
+        ),
+    );
     ProjectedFsError::from_hresult("PrjStartVirtualizing", hresult)?;
     VirtualizationContext::from_raw(context, callback_instance)
 }

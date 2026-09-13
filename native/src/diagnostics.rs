@@ -13,6 +13,8 @@ pub(crate) enum DiagnosticStage {
     NotificationHandlerQueued,
     NotificationCompletionReceived,
     NotificationCompletionIssued,
+    ProviderStartConfigured,
+    ProviderStartCompleted,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,6 +27,7 @@ pub(crate) enum DiagnosticOperation {
     QueryFileName,
     Notification,
     CancelCommand,
+    StartProvider,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -41,6 +44,9 @@ pub(crate) struct DiagnosticEvent {
     projected_item_count: Option<u32>,
     buffer_full: Option<bool>,
     notification_kind: Option<NotificationKind>,
+    notification_mapping_count: Option<u32>,
+    notification_mask: Option<u32>,
+    notification_callback_registered: Option<bool>,
 }
 
 impl DiagnosticEvent {
@@ -58,6 +64,9 @@ impl DiagnosticEvent {
             projected_item_count: None,
             buffer_full: None,
             notification_kind: None,
+            notification_mapping_count: None,
+            notification_mask: None,
+            notification_callback_registered: None,
         }
     }
 
@@ -108,6 +117,18 @@ impl DiagnosticEvent {
         self
     }
 
+    pub(crate) const fn with_notification_registration(
+        mut self,
+        mapping_count: u32,
+        mask: Option<u32>,
+        callback_registered: bool,
+    ) -> Self {
+        self.notification_mapping_count = Some(mapping_count);
+        self.notification_mask = mask;
+        self.notification_callback_registered = Some(callback_registered);
+        self
+    }
+
     pub(crate) const fn stage(&self) -> DiagnosticStage {
         self.stage
     }
@@ -154,6 +175,18 @@ impl DiagnosticEvent {
 
     pub(crate) const fn notification_kind(&self) -> Option<NotificationKind> {
         self.notification_kind
+    }
+
+    pub(crate) const fn notification_mapping_count(&self) -> Option<u32> {
+        self.notification_mapping_count
+    }
+
+    pub(crate) const fn notification_mask(&self) -> Option<u32> {
+        self.notification_mask
+    }
+
+    pub(crate) const fn notification_callback_registered(&self) -> Option<bool> {
+        self.notification_callback_registered
     }
 }
 
