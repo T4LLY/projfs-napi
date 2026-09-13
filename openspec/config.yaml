@@ -1,0 +1,20 @@
+schema: spec-driven
+
+context: |
+  Project: standalone, generic Windows Projected File System (ProjFS) package for Node.js.
+  Public API: TypeScript.
+  Native core: Rust with napi-rs over Windows ProjectedFSLib.
+  Scope goal: support the complete provider-facing ProjFS capability surface exposed by the pinned Windows SDK used by the package build.
+  The package is independent of demand-runtime. demand-runtime is an external consumer and MUST use only the public package API.
+  No demand-runtime concepts such as LogicalBaseline, CanonicalRevision, WorkspacePath, materialization leases, publication, or recovery belong in this repository.
+  Architecture direction: TypeScript public API -> N-API boundary -> Rust provider core -> ProjectedFSLib.
+  Keep native file-backed hydration entirely native; routine range reads MUST NOT require a JavaScript round trip.
+
+rules:
+  specs:
+    - Describe observable package behavior and contracts only; keep Rust modules, N-API mechanics, and repository layout in design.md.
+    - Use SHALL or MUST for normative requirements and testable WHEN/THEN scenarios.
+  design:
+    - Keep application-specific workspace semantics outside this repository.
+    - Preserve one-way dependencies; native provider/core modules must not depend on the N-API adapter.
+    - Do not create catch-all provider modules or classes that accumulate unrelated namespace, notification, backing-store, and FFI responsibilities.

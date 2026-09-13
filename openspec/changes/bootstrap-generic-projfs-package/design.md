@@ -1,0 +1,195 @@
+# Design — Generic ProjFS Package Foundation
+
+## Context
+
+See `proposal.md` for motivation. The existing demand-runtime implementation proves the basic Rust/napi-rs ProjFS approach, but its public model is coupled to demand-runtime concepts. This repository starts from a generic provider boundary instead of preserving that coupling.
+
+The behavioral contract is defined in `specs/projfs-provider/spec.md`. This design defines the initial architecture and file layout only; demand-runtime migration is intentionally external.
+
+## Goals / Non-Goals
+
+### Goals
+
+- Keep the package usable by arbitrary Node.js/TypeScript applications.
+- Support the full provider-facing ProjectedFSLib surface of the pinned Windows SDK.
+- Keep Windows ABI ownership and callback lifetime in Rust.
+- Preserve an optimized native path for local-file-backed hydration.
+- Allow dynamic providers through a host callback backing implementation.
+- Keep provider lifecycle, namespace operations, notifications, backing behavior, N-API adaptation, and Win32 interop as separate responsibilities.
+- Make demand-runtime an ordinary downstream consumer.
+
+### Non-Goals
+
+- Reimplement demand-runtime baseline, canonical revision, workspace, lease, publication, synchronization, or recovery semantics.
+- Make immutable demand-runtime projection snapshots the universal provider model.
+- Expose raw Win32 pointers or ProjectedFSLib-owned memory through the TypeScript API.
+- Put demand-runtime adapters inside this package.
+
+## Decisions
+
+### 1. Dependency direction
+
+The dependency direction is one-way:
+
+```text
+Application / demand-runtime
+        |
+        v
+TypeScript public API
+        |
+        v
+N-API adapter
+        |
+        v
+Rust provider core
+   |             |
+   v             v
+Backing source   Win32 adapter
+                     |
+                     v
+              ProjectedFSLib.dll
+```
+
+The Rust provider core does not depend on N-API. N-API adapts JavaScript values and callbacks into core interfaces. This prevents Node-specific mechanics from becoming part of provider correctness.
+
+### 2. Provider core is independent from backing implementation
+
+The provider core owns virtualization lifetime, callback dispatch, command ownership, enumeration state, placeholder operations, notification routing, cancellation, and shutdown.
+
+Backing behavior is supplied behind a core-facing abstraction:
+
+```text
+BackingSource
+├── NativeFileBacking
+└── NapiCallbackBacking
+```
+
+`NativeFileBacking` lives below the N-API boundary and performs local range reads directly in Rust. `NapiCallbackBacking` is implemented by the N-API layer against the same core-facing contract. Core modules therefore do not import N-API types.
+
+The package must not require a snapshot model for all providers. A static/file-backed provider may use indexed immutable data internally, while a callback-backed provider may resolve namespace and content dynamically.
+
+### 3. Win32 interop is isolated
+
+All ProjectedFSLib and Win32 FFI is contained under `native/src/windows/`. The rest of the Rust code operates on owned or explicitly lifetime-safe Rust values.
+
+Raw `PRJ_*` structures, callback-data pointers, aligned ProjFS buffers, HRESULT conversion, and direct `Prj*` calls do not cross into TypeScript.
+
+### 4. N-API is an adapter, not the provider runtime
+
+The N-API layer is responsible only for:
+
+- converting public JavaScript/TypeScript values to native values;
+- exposing provider handles and operations;
+- implementing the callback-backed host bridge;
+- converting native events/errors back to stable JavaScript values.
+
+Provider state machines and correctness rules remain in Rust core modules so they can be unit-tested without Node.js.
+
+### 5. Repository layout
+
+The initial production layout is:
+
+```text
+projfs/
+├── package.json
+├── tsconfig.json
+├── README.md
+│
+├── openspec/
+│   ├── config.yaml
+│   └── changes/
+│
+├── src/
+│   ├── index.ts
+│   ├── provider.ts
+│   ├── entry.ts
+│   ├── backing-store.ts
+│   ├── file-backing-store.ts
+│   ├── notifications.ts
+│   ├── errors.ts
+│   └── native.ts
+│
+├── native/
+│   ├── Cargo.toml
+│   └── src/
+│       ├── lib.rs
+│       │
+│       ├── provider/
+│       │   ├── mod.rs
+│       │   ├── lifecycle.rs
+│       │   ├── requests.rs
+│       │   └── cancellation.rs
+│       │
+│       ├── namespace/
+│       │   ├── mod.rs
+│       │   ├── entry.rs
+│       │   ├── enumeration.rs
+│       │   ├── placeholder.rs
+│       │   ├── hydration.rs
+│       │   └── state.rs
+│       │
+│       ├── notification/
+│       │   ├── mod.rs
+│       │   ├── event.rs
+│       │   └── mapping.rs
+│       │
+│       ├── backing/
+│       │   ├── mod.rs
+│       │   └── file.rs
+│       │
+│       ├── windows/
+│       │   ├── mod.rs
+│       │   ├── projfs.rs
+│       │   └── error.rs
+│       │
+│       └── napi/
+│           ├── mod.rs
+│           ├── types.rs
+│           └── callback_backing.rs
+│
+├── tests/
+│   ├── unit/
+│   └── windows/
+│
+└── examples/
+    ├── file-backed/
+    └── callback-provider/
+```
+
+### 6. File ownership rules
+
+- `src/provider.ts` owns the public provider lifecycle object, not namespace algorithms or backing-store implementations.
+- `src/entry.ts` owns domain-neutral public namespace/metadata value types.
+- `src/backing-store.ts` owns the host callback contract; `src/file-backing-store.ts` owns the optimized local-file configuration API.
+- `src/native.ts` is only the native addon loader/typed bridge.
+- `native/src/provider/` owns provider lifetime and asynchronous command ownership.
+- `native/src/namespace/` owns enumeration, placeholder, hydration, and on-disk state behavior.
+- `native/src/notification/` owns notification masks, mapping, and event translation.
+- `native/src/backing/` owns N-API-independent native backing contracts and implementations.
+- `native/src/windows/` is the sole raw ProjectedFSLib/Win32 boundary.
+- `native/src/napi/` may depend on the provider core, but provider/core modules MUST NOT depend on `napi/`.
+
+If a module begins accumulating responsibilities from another listed area, split the responsibility at the boundary rather than adding helper layers that preserve the coupling.
+
+### 7. Full-support conformance boundary
+
+"Full support" is defined against the provider-facing ProjectedFSLib API surface present in the Windows SDK pinned by the package build. A Windows integration/conformance suite must track that surface explicitly. SDK upgrades are not complete until the conformance mapping is reviewed and updated.
+
+This avoids an ambiguous claim of perpetual support for future Windows APIs while preventing silent omission of APIs in the SDK the package actually targets.
+
+## Risks / Trade-offs
+
+- **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
+- **ProjFS callbacks have strict lifetime and cancellation behavior.** → Keep command ownership and shutdown state machines in Rust core with race-focused tests.
+- **A "full support" claim can drift as Windows SDKs change.** → Pin the build SDK and make conformance coverage part of an SDK upgrade.
+- **A generic package can absorb application-specific policy over time.** → Reject demand-runtime workspace semantics from public/core package layers and implement them only in downstream adapters.
+
+## Migration Plan
+
+This is a new repository, so there is no in-repository migration. After the standalone package reaches its conformance target, demand-runtime should receive a separate change that removes its embedded ProjFS provider implementation and replaces it with a thin adapter over this package's public API.
+
+## References
+
+- Microsoft Projected File System overview: https://learn.microsoft.com/en-us/windows/win32/projfs/projected-file-system
+- ProjectedFSLib API reference: https://learn.microsoft.com/en-us/windows/win32/api/_projfs/
+- ProjFS file-system operation notifications: https://learn.microsoft.com/en-us/windows/win32/projfs/file-system-operation-notifications
