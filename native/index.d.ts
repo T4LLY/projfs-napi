@@ -88,7 +88,15 @@ export interface NativeDiagnosticEvent {
   path?: string
   hresult?: number
   itemCount?: number
+  callbackFlags?: number
+  searchExpression?: string
+  matchedItemCount?: number
+  projectedItemCount?: number
+  bufferFull?: boolean
   notificationKind?: NativeNotificationKind
+  notificationMappingCount?: number
+  notificationMask?: number
+  notificationCallbackRegistered?: boolean
 }
 
 export declare const enum NativeDiagnosticOperation {
@@ -100,6 +108,7 @@ export declare const enum NativeDiagnosticOperation {
   QueryFileName = 'QueryFileName',
   Notification = 'Notification',
   CancelCommand = 'CancelCommand',
+  StartProvider = 'StartProvider',
 }
 
 export declare const enum NativeDiagnosticStage {
@@ -112,6 +121,8 @@ export declare const enum NativeDiagnosticStage {
   NotificationHandlerQueued = 'NotificationHandlerQueued',
   NotificationCompletionReceived = 'NotificationCompletionReceived',
   NotificationCompletionIssued = 'NotificationCompletionIssued',
+  ProviderStartConfigured = 'ProviderStartConfigured',
+  ProviderStartCompleted = 'ProviderStartCompleted',
 }
 
 export interface NativeDirectoryEnumerationRequest {
