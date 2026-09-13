@@ -57,6 +57,7 @@ export class FileBackingStore implements BackingStore {
         nativeOptions,
         options.notificationHandler,
         options.notificationMappings,
+        options.diagnosticHandler,
       ),
       retain: native,
     };

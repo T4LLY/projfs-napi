@@ -4,6 +4,9 @@ mod napi;
 mod backing;
 
 #[cfg(windows)]
+mod diagnostics;
+
+#[cfg(windows)]
 mod namespace;
 
 #[cfg(windows)]
@@ -15,4 +18,4 @@ mod provider;
 #[cfg(windows)]
 mod windows;
 
-pub(crate) const NATIVE_API_VERSION: u32 = 10;
+pub(crate) const NATIVE_API_VERSION: u32 = 11;

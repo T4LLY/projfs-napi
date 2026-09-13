@@ -1,3 +1,10 @@
+export type {
+  DiagnosticEvent,
+  DiagnosticHandler,
+  DiagnosticOperation,
+  DiagnosticOptions,
+  DiagnosticStage,
+} from "./diagnostics.js";
 export { CallbackBackingStore } from "./backing-store.js";
 export type {
   BackingStore,

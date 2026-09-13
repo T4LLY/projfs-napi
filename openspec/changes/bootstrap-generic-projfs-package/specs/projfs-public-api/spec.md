@@ -34,7 +34,7 @@ The package SHALL expose `createProvider(options)` as the creation boundary for 
 
 ### Requirement: Stable public symbol ownership
 
-The public TypeScript API SHALL organize its stable symbols by responsibility as follows: provider lifecycle and root operations in `provider.ts`; namespace values in `entry.ts`; on-disk state inspection in `state.ts`; callback backing contracts in `backing-store.ts`; native file-backed configuration in `file-backing-store.ts`; notification values and mappings in `notifications.ts`; and package errors in `errors.ts`.
+The public TypeScript API SHALL organize its stable symbols by responsibility as follows: provider lifecycle and root operations in `provider.ts`; namespace values in `entry.ts`; on-disk state inspection in `state.ts`; callback backing contracts in `backing-store.ts`; native file-backed configuration in `file-backing-store.ts`; notification values and mappings in `notifications.ts`; observational diagnostic values in `diagnostics.ts`; and package errors in `errors.ts`.
 
 #### Scenario: Consumer imports the package
 
@@ -43,7 +43,7 @@ The public TypeScript API SHALL organize its stable symbols by responsibility as
 
 ### Requirement: Domain-neutral public values
 
-`ProviderOptions`, `Entry`, `EntryMetadata`, backing-store types, notification types, and `ProjFsError` SHALL NOT contain demand-runtime-specific baseline, revision, workspace, lease, publication, materialization, or recovery concepts.
+`ProviderOptions`, `Entry`, `EntryMetadata`, backing-store types, notification types, diagnostic types, and `ProjFsError` SHALL NOT contain demand-runtime-specific baseline, revision, workspace, lease, publication, materialization, or recovery concepts.
 
 #### Scenario: Unrelated application supplies provider values
 
@@ -282,3 +282,22 @@ The public `Provider` SHALL expose `updateCachedItem(path, entry, policy?)` and 
 
 - **WHEN** `Provider.updateCachedItem` receives an entry carrying symbolic-link extended information
 - **THEN** the operation SHALL reject before `PrjUpdateFileIfNeeded` because that SDK operation cannot update extended information in place
+
+### Requirement: Provider diagnostics are observational and best-effort
+
+`ProviderOptions` MAY enable a diagnostic handler through the public diagnostic types. Diagnostic events SHALL describe provider callback/runtime stages using package-domain values only, SHALL NOT expose raw Win32/N-API structures, and SHALL NOT participate in callback result, cancellation, completion, or shutdown decisions.
+
+#### Scenario: Diagnostic handler throws or rejects
+
+- **WHEN** an enabled diagnostic handler throws synchronously or returns a rejected promise
+- **THEN** the package SHALL ignore that diagnostic failure and SHALL preserve the provider operation's original behavior and result
+
+#### Scenario: Concurrent callbacks are diagnosed
+
+- **WHEN** ProjectedFSLib invokes provider callbacks concurrently
+- **THEN** emitted diagnostic events SHALL carry a native generation sequence that allows the consumer to reconstruct their generation order without exposing native callback pointers or buffer handles
+
+#### Scenario: Diagnostics are disabled
+
+- **WHEN** `ProviderOptions.diagnostics` is omitted
+- **THEN** provider lifecycle and callback behavior SHALL remain unchanged and SHALL NOT require a diagnostic callback resource

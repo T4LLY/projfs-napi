@@ -1,6 +1,10 @@
 use std::sync::Arc;
 
 use crate::{
+    diagnostics::{
+        DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
+        record as record_diagnostic,
+    },
     notification::{
         NotificationCompletion, NotificationDispatch, NotificationKind, NotificationMaskUpdate,
         NotificationRegistration, NotificationResponse, SharedNotificationHandler,
@@ -17,16 +21,22 @@ use super::{AsyncRegistrationError, CommandCoordinator};
 pub(crate) struct ProviderNotificationRuntime {
     handler: SharedNotificationHandler,
     commands: Arc<CommandCoordinator>,
+    diagnostics: Option<SharedDiagnosticSink>,
 }
 
 impl ProviderNotificationRuntime {
     pub(crate) fn into_native_options(
         registration: NotificationRegistration,
         commands: Arc<CommandCoordinator>,
+        diagnostics: Option<SharedDiagnosticSink>,
     ) -> NativeNotificationOptions {
         let (handler, mappings) = registration.into_parts();
         NativeNotificationOptions::new(
-            Arc::new(Self { handler, commands }),
+            Arc::new(Self {
+                handler,
+                commands,
+                diagnostics,
+            }),
             mappings,
         )
     }
@@ -70,7 +80,10 @@ impl ProviderNotificationRuntime {
 
     fn complete_pending(
         commands: &CommandCoordinator,
+        diagnostics: &Option<SharedDiagnosticSink>,
         request_id: super::RequestId,
+        command_id: i32,
+        path: std::ffi::OsString,
         kind: NotificationKind,
         response: NotificationResponse,
     ) {
@@ -84,8 +97,25 @@ impl ProviderNotificationRuntime {
             .mask_update()
             .map(NotificationMaskUpdate::to_native)
             .unwrap_or_else(NativeNotificationMask::use_existing);
-        let _ = commands.complete_native(request_id, move |context, command_id| {
-            context.complete_notification_command(command_id, response.result(), mask)
+        let diagnostics = diagnostics.clone();
+        let _ = commands.complete_native(request_id, move |context, native_command_id| {
+            let result = context.complete_notification_command(
+                native_command_id,
+                response.result(),
+                mask,
+            );
+            record_diagnostic(
+                &diagnostics,
+                DiagnosticEvent::new(
+                    DiagnosticStage::NotificationCompletionIssued,
+                    DiagnosticOperation::Notification,
+                )
+                .with_command_id(command_id)
+                .with_path(Some(path))
+                .with_notification_kind(kind)
+                .with_hresult(response.result().value()),
+            );
+            result
         });
     }
 }
@@ -100,6 +130,19 @@ impl NativeNotificationCallbacks for ProviderNotificationRuntime {
         else {
             return NativeNotificationResponse::invalid_parameter();
         };
+        let kind = event.kind();
+        let path = event.path().clone();
+        let command_id = data.command_id();
+        record_diagnostic(
+            &self.diagnostics,
+            DiagnosticEvent::new(
+                DiagnosticStage::NotificationRuntimeEntered,
+                DiagnosticOperation::Notification,
+            )
+            .with_command_id(command_id)
+            .with_path(Some(path.clone()))
+            .with_notification_kind(kind),
+        );
         // Register before dispatch so a JavaScript completion that races the
         // callback return waits in Registered until callback_finished marks the
         // command Pending. A synchronous handler result is retired by that same
@@ -108,16 +151,48 @@ impl NativeNotificationCallbacks for ProviderNotificationRuntime {
             Ok(command) => command,
             Err(error) => return Self::registration_error(error),
         };
-        let kind = event.kind();
         let request_id = command.request_id();
         let commands = self.commands.clone();
+        let diagnostics = self.diagnostics.clone();
+        let completion_path = path.clone();
         let completion = NotificationCompletion::new(move |response| {
-            Self::complete_pending(&commands, request_id, kind, response);
+            record_diagnostic(
+                &diagnostics,
+                DiagnosticEvent::new(
+                    DiagnosticStage::NotificationCompletionReceived,
+                    DiagnosticOperation::Notification,
+                )
+                .with_command_id(command_id)
+                .with_path(Some(completion_path.clone()))
+                .with_notification_kind(kind)
+                .with_hresult(response.result().value()),
+            );
+            Self::complete_pending(
+                &commands,
+                &diagnostics,
+                request_id,
+                command_id,
+                completion_path,
+                kind,
+                response,
+            );
         });
 
         match self.handler.handle(event, completion) {
             NotificationDispatch::Complete(response) => Self::synchronous_response(kind, response),
-            NotificationDispatch::Pending => NativeNotificationResponse::pending(),
+            NotificationDispatch::Pending => {
+                record_diagnostic(
+                    &self.diagnostics,
+                    DiagnosticEvent::new(
+                        DiagnosticStage::NotificationHandlerQueued,
+                        DiagnosticOperation::Notification,
+                    )
+                    .with_command_id(command_id)
+                    .with_path(Some(path))
+                    .with_notification_kind(kind),
+                );
+                NativeNotificationResponse::pending()
+            }
         }
     }
 }

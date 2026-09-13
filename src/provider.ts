@@ -1,6 +1,8 @@
 import type { BackingStartOptions, BackingStore } from "./backing-store.js";
 import { startBackingStore } from "./backing-store.js";
 import type { Entry, PlaceholderVersion } from "./entry.js";
+import type { DiagnosticOptions } from "./diagnostics.js";
+import { prepareDiagnostics } from "./diagnostics.js";
 import { toNativePlaceholder, toNativePlaceholderVersion } from "./entry.js";
 import { asProjFsError, ProjFsError } from "./errors.js";
 import { loadNativeBinding, type NativeProviderHandle } from "./native.js";
@@ -68,6 +70,8 @@ export interface ProviderOptions {
   readonly concurrentThreadCount?: number;
   /** Optional filesystem-operation notifications delivered through the shared provider lifecycle. */
   readonly notifications?: NotificationOptions;
+  /** Optional best-effort diagnostic trace. Diagnostic handler failures never change provider behavior. */
+  readonly diagnostics?: DiagnosticOptions;
 }
 
 export interface VirtualizationInstanceInfo {
@@ -226,12 +230,14 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
   }
 
   const notifications = prepareNotificationRegistration(options.notifications);
+  const diagnostics = prepareDiagnostics(options.diagnostics);
   const startOptions: BackingStartOptions = {
     useNegativePathCache: optionalBoolean(options.negativePathCache, "negativePathCache"),
     poolThreadCount: optionalU32(options.poolThreadCount, "poolThreadCount"),
     concurrentThreadCount: optionalU32(options.concurrentThreadCount, "concurrentThreadCount"),
     notificationHandler: notifications?.handler,
     notificationMappings: notifications?.mappings,
+    diagnosticHandler: diagnostics?.handler,
   };
 
   try {
@@ -241,16 +247,31 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
       {
         backing: started.retain,
         notificationHandler: notifications?.handler,
+        diagnosticHandler: diagnostics?.handler,
       },
       () => {
         try {
           started.releaseEventLoop?.();
         } finally {
-          notifications?.releaseEventLoop();
+          try {
+            notifications?.releaseEventLoop();
+          } finally {
+            diagnostics?.releaseEventLoop();
+          }
         }
       },
     );
   } catch (error) {
+    try {
+      notifications?.releaseEventLoop();
+    } catch {
+      // Preserve the provider-start error; cleanup cannot make a failed start usable.
+    }
+    try {
+      diagnostics?.releaseEventLoop();
+    } catch {
+      // Diagnostics are observational and must not replace the provider-start error.
+    }
     throw asProjFsError(error, "failed to start ProjFS provider");
   }
 }

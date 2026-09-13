@@ -22,6 +22,7 @@ use crate::{
 };
 
 use super::{
+    diagnostics::NativeDiagnosticHandlerHandle,
     notification::{
         NativeNotificationHandlerHandle, NativeNotificationMapping, notification_registration,
     },
@@ -122,10 +123,12 @@ impl NativeCallbackBackingHandle {
         options: NativeProviderStartOptions,
         notification_handler: Option<&NativeNotificationHandlerHandle>,
         notification_mappings: Option<Vec<NativeNotificationMapping>>,
+        diagnostic_handler: Option<&NativeDiagnosticHandlerHandle>,
     ) -> ::napi::Result<NativeProviderHandle> {
         let notifications =
             notification_registration(notification_handler, notification_mappings)?;
-        start_provider(root, self.inner.clone(), options, notifications)
+        let diagnostics = diagnostic_handler.map(NativeDiagnosticHandlerHandle::sink);
+        start_provider(root, self.inner.clone(), options, notifications, diagnostics)
     }
 }
 
