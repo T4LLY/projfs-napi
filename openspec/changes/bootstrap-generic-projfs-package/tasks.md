@@ -41,9 +41,9 @@
 ## 6. Full ProjFS surface
 
 - [x] 6.1 Build a conformance inventory from the provider-facing ProjectedFSLib surface in the pinned Windows SDK.
-- [ ] 6.2 Map every inventoried capability to a package operation, callback, state transition, or explicitly tested internal behavior.
-- [ ] 6.3 Cover lifecycle, enumeration, placeholders, hydration, notifications, cancellation, file state, virtualization instance information, negative-path cache control, and extended placeholder/symlink behavior.
-- [ ] 6.4 Fail verification if any provider-facing capability in the pinned SDK is silently unmapped.
+- [x] 6.2 Map every inventoried capability to a package operation, callback, state transition, or explicitly tested internal behavior.
+- [x] 6.3 Cover lifecycle, enumeration, placeholders, hydration, notifications, cancellation, file state, virtualization instance information, negative-path cache control, and extended placeholder/symlink behavior.
+- [x] 6.4 Fail verification if any provider-facing capability in the pinned SDK is silently unmapped.
 
 ## 7. Verification and examples
 

@@ -24,6 +24,14 @@ export class FileBackingStore implements BackingStore {
           providerId: Uint8Array.from(entry.entry.version.providerId),
           contentId: Uint8Array.from(entry.entry.version.contentId),
         },
+        extendedAttributes: entry.entry.extendedAttributes?.map((attribute) => ({
+          ...attribute,
+          value: Uint8Array.from(attribute.value),
+        })),
+        securityDescriptor: entry.entry.securityDescriptor === undefined
+          ? undefined
+          : Uint8Array.from(entry.entry.securityDescriptor),
+        alternateDataStreams: entry.entry.alternateDataStreams?.map((stream) => ({ ...stream })),
       },
       sourcePath: entry.sourcePath,
     }));

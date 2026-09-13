@@ -165,6 +165,7 @@ pub(crate) fn update_cached_item(
         destination_path,
         placeholder.metadata().to_file_basic_info(),
         placeholder.version(),
+        placeholder.auxiliary_data(),
         policy.to_native(),
     )?;
     Ok(map_mutation_result(result))

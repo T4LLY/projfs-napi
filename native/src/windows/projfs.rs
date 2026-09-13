@@ -2,7 +2,6 @@ use std::{
     cmp::Ordering,
     ffi::{OsStr, OsString, c_void},
     marker::PhantomData,
-    mem::size_of,
     os::windows::ffi::{OsStrExt, OsStringExt},
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
@@ -26,7 +25,7 @@ use windows_sys::{
         PRJ_EXTENDED_INFO_0_0, PRJ_EXT_INFO_TYPE_SYMLINK, PRJ_FILE_BASIC_INFO, PRJ_FILE_STATE,
         PRJ_FILE_STATE_DIRTY_PLACEHOLDER, PRJ_FILE_STATE_FULL,
         PRJ_FILE_STATE_HYDRATED_PLACEHOLDER, PRJ_FILE_STATE_PLACEHOLDER,
-        PRJ_FILE_STATE_TOMBSTONE, PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_INFO,
+        PRJ_FILE_STATE_TOMBSTONE, PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
         PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS, PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0,
         PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_0,
         PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_1, PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION,
@@ -55,9 +54,12 @@ use windows_sys::{
     },
 };
 
-use super::error::{
-    E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INVALID_PARAMETER,
-    ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
+use super::{
+    error::{
+        E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INVALID_PARAMETER,
+        ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
+    },
+    placeholder::{PlaceholderAuxiliaryData, PlaceholderInfoBuffer},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,7 +126,7 @@ impl PlaceholderVersion {
         }
     }
 
-    fn to_raw(&self) -> PRJ_PLACEHOLDER_VERSION_INFO {
+    pub(super) fn to_raw(&self) -> PRJ_PLACEHOLDER_VERSION_INFO {
         PRJ_PLACEHOLDER_VERSION_INFO {
             ProviderID: self.provider_id,
             ContentID: self.content_id,
@@ -339,12 +341,12 @@ impl VirtualizationContextRef {
         destination_path: &OsStr,
         file_basic_info: FileBasicInfo,
         version: &PlaceholderVersion,
+        auxiliary: &PlaceholderAuxiliaryData,
         symlink_target: Option<&OsStr>,
     ) -> Result<()> {
         let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
         let destination = WideInput::from_os_str(destination_path, "destination_path")?;
-        let placeholder_info = build_placeholder_info(file_basic_info, version);
-        let placeholder_info_size = size_of::<PRJ_PLACEHOLDER_INFO>() as u32;
+        let placeholder_info = PlaceholderInfoBuffer::new(file_basic_info, version, auxiliary)?;
 
         let hresult = if let Some(target) = symlink_target {
             let target = WideInput::from_os_str(target, "symlink_target")?;
@@ -353,8 +355,8 @@ impl VirtualizationContextRef {
                 PrjWritePlaceholderInfo2(
                     context,
                     destination.as_ptr(),
-                    &placeholder_info,
-                    placeholder_info_size,
+                    placeholder_info.as_ptr(),
+                    placeholder_info.size(),
                     &extended_info,
                 )
             }
@@ -363,8 +365,8 @@ impl VirtualizationContextRef {
                 PrjWritePlaceholderInfo(
                     context,
                     destination.as_ptr(),
-                    &placeholder_info,
-                    placeholder_info_size,
+                    placeholder_info.as_ptr(),
+                    placeholder_info.size(),
                 )
             }
         };
@@ -384,18 +386,19 @@ impl VirtualizationContextRef {
         destination_path: &OsStr,
         file_basic_info: FileBasicInfo,
         version: &PlaceholderVersion,
+        auxiliary: &PlaceholderAuxiliaryData,
         flags: UpdateFlags,
     ) -> Result<CachedItemMutationResult> {
         let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
         let destination = WideInput::from_os_str(destination_path, "destination_path")?;
-        let placeholder_info = build_placeholder_info(file_basic_info, version);
+        let placeholder_info = PlaceholderInfoBuffer::new(file_basic_info, version, auxiliary)?;
         let mut failure_reason = PRJ_UPDATE_FAILURE_CAUSE_NONE;
         let hresult = unsafe {
             PrjUpdateFileIfNeeded(
                 context,
                 destination.as_ptr(),
-                &placeholder_info,
-                size_of::<PRJ_PLACEHOLDER_INFO>() as u32,
+                placeholder_info.as_ptr(),
+                placeholder_info.size(),
                 flags.0,
                 &mut failure_reason,
             )
@@ -605,7 +608,7 @@ impl FileBasicInfo {
         self.file_attributes
     }
 
-    fn to_raw(self) -> PRJ_FILE_BASIC_INFO {
+    pub(super) fn to_raw(self) -> PRJ_FILE_BASIC_INFO {
         PRJ_FILE_BASIC_INFO {
             IsDirectory: self.is_directory,
             FileSize: self.file_size,
@@ -670,16 +673,6 @@ impl DirectoryEntryBufferHandle {
         ProjectedFsError::from_hresult(operation, hresult)?;
         Ok(DirectoryEntryFill::Added)
     }
-}
-
-fn build_placeholder_info(
-    file_basic_info: FileBasicInfo,
-    version: &PlaceholderVersion,
-) -> PRJ_PLACEHOLDER_INFO {
-    let mut raw = PRJ_PLACEHOLDER_INFO::default();
-    raw.FileBasicInfo = file_basic_info.to_raw();
-    raw.VersionInfo = version.to_raw();
-    raw
 }
 
 fn build_symlink_extended_info(target: &WideInput) -> PRJ_EXTENDED_INFO {
@@ -1455,22 +1448,6 @@ mod tests {
         let raw = PlaceholderVersion::new(provider_id, content_id).to_raw();
         assert_eq!(raw.ProviderID, provider_id);
         assert_eq!(raw.ContentID, content_id);
-    }
-
-    #[test]
-    fn placeholder_info_zeroes_optional_variable_sections() {
-        let info = build_placeholder_info(
-            FileBasicInfo::new(false, 42, 1, 2, 3, 4, 0x20),
-            &PlaceholderVersion::new([0x11; 128], [0x22; 128]),
-        );
-        assert_eq!(info.EaInformation.EaBufferSize, 0);
-        assert_eq!(info.EaInformation.OffsetToFirstEa, 0);
-        assert_eq!(info.SecurityInformation.SecurityBufferSize, 0);
-        assert_eq!(info.SecurityInformation.OffsetToSecurityDescriptor, 0);
-        assert_eq!(info.StreamsInformation.StreamsInfoBufferSize, 0);
-        assert_eq!(info.StreamsInformation.OffsetToFirstStreamInfo, 0);
-        assert_eq!(info.VersionInfo.ProviderID, [0x11; 128]);
-        assert_eq!(info.VersionInfo.ContentID, [0x22; 128]);
     }
 
     #[test]

@@ -24,9 +24,29 @@ export interface PlaceholderVersion {
   readonly contentId: Uint8Array;
 }
 
+/** One Windows extended attribute encoded into PRJ_PLACEHOLDER_INFO. */
+export interface ExtendedAttribute {
+  /** ASCII EA name without a trailing NUL. */
+  readonly name: string;
+  readonly value: Uint8Array;
+  /** Maps FILE_NEED_EA when true. */
+  readonly required?: boolean;
+}
+
+/** One named alternate data stream. `name` is unqualified (for example `metadata`). */
+export interface AlternateDataStream {
+  readonly name: string;
+  readonly size: bigint;
+  readonly allocationSize: bigint;
+}
+
 export interface Entry {
   readonly metadata: EntryMetadata;
   readonly version: PlaceholderVersion;
+  readonly extendedAttributes?: readonly ExtendedAttribute[];
+  /** Serialized self-relative Windows security descriptor. */
+  readonly securityDescriptor?: Uint8Array;
+  readonly alternateDataStreams?: readonly AlternateDataStream[];
   readonly symlinkTarget?: string;
 }
 
@@ -81,6 +101,11 @@ export function toNativePlaceholder(entry: Entry): NativePlaceholderInfo {
   return {
     metadata: toNativeMetadata(entry.metadata),
     ...toNativePlaceholderVersion(entry.version),
+    extendedAttributes: toNativeExtendedAttributes(entry.extendedAttributes),
+    securityDescriptor: entry.securityDescriptor === undefined
+      ? undefined
+      : bytes(entry.securityDescriptor, "securityDescriptor"),
+    alternateDataStreams: toNativeAlternateDataStreams(entry.alternateDataStreams),
     symlinkTarget: entry.symlinkTarget,
   };
 }
@@ -94,6 +119,73 @@ export function toNativeDirectoryEntry(entry: DirectoryEntry): NativeNamespaceEn
     metadata: toNativeMetadata(entry.metadata),
     symlinkTarget: entry.symlinkTarget,
   };
+}
+
+function toNativeExtendedAttributes(
+  attributes: readonly ExtendedAttribute[] | undefined,
+): NativePlaceholderInfo["extendedAttributes"] {
+  return attributes?.map((attribute, index) => {
+    if (typeof attribute.name !== "string" || attribute.name.length === 0) {
+      throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name must not be empty`);
+    }
+    if (attribute.name.length >= 255) {
+      throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name must be shorter than 255 ASCII bytes`);
+    }
+    const invalid = /[\x00-\x1f\\/:*?"<>|,+=\[\];]/u;
+    if ([...attribute.name].some((character) => character.codePointAt(0)! > 0x7f)) {
+      throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name must contain only ASCII characters`);
+    }
+    if (invalid.test(attribute.name)) {
+      throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name contains a character forbidden by FILE_FULL_EA_INFORMATION`);
+    }
+    if (attribute.required !== undefined && typeof attribute.required !== "boolean") {
+      throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].required must be boolean`);
+    }
+    const value = bytes(attribute.value, `extendedAttributes[${index}].value`);
+    if (value.byteLength > 0xffff) {
+      throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].value must fit the 16-bit EA value length`);
+    }
+    return {
+      name: attribute.name,
+      value,
+      required: attribute.required ?? false,
+    };
+  });
+}
+
+function toNativeAlternateDataStreams(
+  streams: readonly AlternateDataStream[] | undefined,
+): NativePlaceholderInfo["alternateDataStreams"] {
+  return streams?.map((stream, index) => {
+    if (typeof stream.name !== "string" || stream.name.length === 0) {
+      throw new ProjFsError("invalidArgument", `alternateDataStreams[${index}].name must not be empty`);
+    }
+    if (/[\0:\\/]/u.test(stream.name)) {
+      throw new ProjFsError("invalidArgument", `alternateDataStreams[${index}].name must be an unqualified stream name`);
+    }
+    return {
+      name: stream.name,
+      size: nonNegativeI64(stream.size, `alternateDataStreams[${index}].size`),
+      allocationSize: nonNegativeI64(
+        stream.allocationSize,
+        `alternateDataStreams[${index}].allocationSize`,
+      ),
+    };
+  });
+}
+
+function bytes(value: Uint8Array, field: string): Buffer {
+  if (!(value instanceof Uint8Array)) {
+    throw new ProjFsError("invalidArgument", `${field} must be Uint8Array`);
+  }
+  return Buffer.from(value);
+}
+
+function nonNegativeI64(value: bigint, field: string): bigint {
+  if (typeof value !== "bigint" || value < 0n || value > (1n << 63n) - 1n) {
+    throw new ProjFsError("invalidArgument", `${field} must be a non-negative signed 64-bit integer`);
+  }
+  return value;
 }
 
 function exactId(value: Uint8Array, field: string): Buffer {

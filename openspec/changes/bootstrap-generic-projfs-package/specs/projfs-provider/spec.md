@@ -178,7 +178,7 @@ The package SHALL expose `PrjMarkDirectoryAsPlaceholder` as a package operation 
 
 ### Requirement: Placeholder creation preserves ProjFS metadata and symlink semantics
 
-The native provider core SHALL create placeholders from domain-neutral basic metadata and exact provider/content identifiers without exposing `PRJ_PLACEHOLDER_INFO` or `PRJ_EXTENDED_INFO` outside the Windows adapter. Symbolic-link information SHALL be represented independently from whether the projected entry is a file or directory.
+The native provider core SHALL create placeholders from domain-neutral basic metadata, exact provider/content identifiers, and optional placeholder variable data without exposing `PRJ_PLACEHOLDER_INFO`, `FILE_FULL_EA_INFORMATION`, `FILE_STREAM_INFORMATION`, or `PRJ_EXTENDED_INFO` outside the Windows adapter. Symbolic-link information SHALL be represented independently from whether the projected entry is a file or directory. The Windows adapter SHALL own one contiguous `PRJ_PLACEHOLDER_INFO` buffer for the complete native call, with offsets measured from the beginning of that buffer.
 
 #### Scenario: Regular placeholder is created
 
@@ -189,6 +189,21 @@ The native provider core SHALL create placeholders from domain-neutral basic met
 
 - **WHEN** a provider supplies symbolic-link target information for a projected entry
 - **THEN** the Windows adapter SHALL create the placeholder with `PrjWritePlaceholderInfo2` and `PRJ_EXT_INFO_TYPE_SYMLINK` while retaining the entry's independent file-or-directory metadata
+
+#### Scenario: Placeholder carries extended attributes
+
+- **WHEN** a provider supplies one or more extended attributes
+- **THEN** the Windows adapter SHALL encode `FILE_FULL_EA_INFORMATION` entries with `FILE_NEED_EA` when requested, a terminating NUL after each ASCII name, and longword-aligned non-final entries
+
+#### Scenario: Placeholder carries a custom security descriptor
+
+- **WHEN** a provider supplies a serialized self-relative security descriptor
+- **THEN** the Windows adapter SHALL validate its in-buffer relative references and set `SecurityBufferSize` and `OffsetToSecurityDescriptor` to the owned descriptor bytes
+
+#### Scenario: Placeholder carries alternate data stream metadata
+
+- **WHEN** a provider supplies one or more named alternate data streams
+- **THEN** the Windows adapter SHALL encode each stream as `:name:$DATA`, preserve its signed size/allocation-size fields, and align non-final stream records to an 8-byte boundary
 
 #### Scenario: Symbolic link is enumerated
 
@@ -236,8 +251,8 @@ The native provider core SHALL expose ProjFS on-disk state as domain-neutral val
 
 #### Scenario: Cached placeholder metadata is updated
 
-- **WHEN** a regular cached placeholder is updated with new basic metadata and placeholder version identifiers
-- **THEN** the package SHALL call `PrjUpdateFileIfNeeded` with the exact metadata, identifiers, and caller-selected allowances
+- **WHEN** a regular cached placeholder is updated with new basic metadata, placeholder version identifiers, or placeholder variable data
+- **THEN** the package SHALL call `PrjUpdateFileIfNeeded` with one owned `PRJ_PLACEHOLDER_INFO` buffer containing the exact supported metadata plus the caller-selected allowances
 
 #### Scenario: Extended placeholder information would be lost by update
 

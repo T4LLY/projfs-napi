@@ -18,8 +18,10 @@ const providerNotificationRuntimeUrl = new URL(
   import.meta.url,
 );
 const windowsProjfsUrl = new URL("../../native/src/windows/projfs.rs", import.meta.url);
+const windowsPlaceholderUrl = new URL("../../native/src/windows/placeholder.rs", import.meta.url);
 const providerLifecycleUrl = new URL("../../native/src/provider/lifecycle.rs", import.meta.url);
 const publicProviderUrl = new URL("../../src/provider.ts", import.meta.url);
+const publicEntryUrl = new URL("../../src/entry.ts", import.meta.url);
 const publicNotificationsUrl = new URL("../../src/notifications.ts", import.meta.url);
 const publicStateUrl = new URL("../../src/state.ts", import.meta.url);
 
@@ -228,7 +230,7 @@ const phase23Mapped = [
   ["capabilityFamilies", "complete-command-extended-parameters"],
 ];
 
-test("phase 23 notifications use asynchronous command completion without hiding remaining SDK gaps", async () => {
+test("phase 23 notifications use asynchronous command completion", async () => {
   const [
     inventory,
     nativeNotification,
@@ -253,12 +255,6 @@ test("phase 23 notifications use asynchronous command completion without hiding 
     assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
   }
 
-  const placeholderVariableData = inventory.capabilityFamilies.find(
-    ({ id }) => id === "placeholder-variable-data",
-  );
-  assert.ok(placeholderVariableData, "PRJ_PLACEHOLDER_INFO variable data must be inventoried");
-  assert.equal(typeof placeholderVariableData.gap, "string");
-  assert.equal("mapping" in placeholderVariableData, false);
 
   assert.match(nativeNotification, /ThreadsafeFunctionCallMode::NonBlocking/);
   assert.match(nativeNotification, /NotificationDispatch::Pending/);
@@ -271,6 +267,57 @@ test("phase 23 notifications use asynchronous command completion without hiding 
   assert.match(publicNotifications, /export type NotificationMaskUpdate/);
   assert.match(publicProvider, /readonly notifications\?: NotificationOptions/);
   assert.match(publicProvider, /notificationHandler: notifications\?\.handler/);
+});
+
+test("phase 24 maps PRJ_PLACEHOLDER_INFO variable data without exposing native layouts", async () => {
+  const [inventory, windowsPlaceholder, windowsProjfs, publicEntry] = await Promise.all([
+    loadInventory(),
+    readFile(windowsPlaceholderUrl, "utf8"),
+    readFile(windowsProjfsUrl, "utf8"),
+    readFile(publicEntryUrl, "utf8"),
+  ]);
+
+  const variableData = inventory.capabilityFamilies.find(
+    ({ id }) => id === "placeholder-variable-data",
+  );
+  assert.ok(variableData, "PRJ_PLACEHOLDER_INFO variable data must remain inventoried");
+  assert.equal(typeof variableData.mapping, "string");
+  assert.equal("gap" in variableData, false);
+
+  assert.match(publicEntry, /readonly extendedAttributes\?: readonly ExtendedAttribute\[\]/);
+  assert.match(publicEntry, /readonly securityDescriptor\?: Uint8Array/);
+  assert.match(publicEntry, /readonly alternateDataStreams\?: readonly AlternateDataStream\[\]/);
+  assert.doesNotMatch(publicEntry, /FILE_FULL_EA_INFORMATION_HEADER_SIZE/);
+  assert.doesNotMatch(publicEntry, /FILE_STREAM_INFORMATION_HEADER_SIZE/);
+
+  assert.match(windowsPlaceholder, /offset_of!\(PRJ_PLACEHOLDER_INFO, VariableData\)/);
+  assert.match(windowsPlaceholder, /FILE_NEED_EA/);
+  assert.match(windowsPlaceholder, /align_up\(raw_size, 4\)/);
+  assert.match(windowsPlaceholder, /align_up\(raw_size, 8\)/);
+  assert.match(windowsPlaceholder, /raw\.EaInformation\.OffsetToFirstEa/);
+  assert.match(windowsPlaceholder, /raw\.SecurityInformation\.OffsetToSecurityDescriptor/);
+  assert.match(windowsPlaceholder, /raw\.StreamsInformation\.OffsetToFirstStreamInfo/);
+  assert.match(windowsPlaceholder, /output\.extend\(":\$DATA"\.encode_utf16\(\)\)/);
+  assert.match(windowsProjfs, /PlaceholderInfoBuffer::new\(file_basic_info, version, auxiliary\)/);
+});
+
+test("full-surface verification fails while any inventoried SDK capability remains a gap", async () => {
+  const inventory = await loadInventory();
+  for (const [label, entries] of [
+    ["function", inventory.functions],
+    ["callback", inventory.callbacks],
+    ["capability family", inventory.capabilityFamilies],
+  ]) {
+    for (const entry of entries) {
+      assert.equal(
+        "gap" in entry,
+        false,
+        `${label} ${entry.name ?? entry.id} must be mapped before full-surface conformance passes`,
+      );
+      assert.equal(typeof entry.mapping, "string");
+      assert.notEqual(entry.mapping.length, 0);
+    }
+  }
 });
 
 test("private TypeScript and Rust native API versions stay synchronized", async () => {

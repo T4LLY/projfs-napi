@@ -84,12 +84,27 @@ Later support for placeholder version data, extended metadata, notifications, fi
 
 ### Requirement: Public entry and placeholder values preserve ProjFS data
 
-The public API SHALL represent file/directory identity, file size, all four ProjFS timestamp fields, file attributes, exact provider/content placeholder identifiers, and optional symbolic-link targets without exposing raw Win32 structures. Provider and content identifiers SHALL each contain exactly 128 bytes.
+The public API SHALL represent file/directory identity, file size, all four ProjFS timestamp fields, file attributes, exact provider/content placeholder identifiers, optional extended attributes, an optional serialized self-relative security descriptor, optional named alternate-data-stream metadata, and optional symbolic-link targets without exposing raw Win32 structures. Provider and content identifiers SHALL each contain exactly 128 bytes. Extended attributes SHALL be represented as name/value/required tuples and alternate streams SHALL use unqualified stream names plus signed-64-bit-compatible size values.
 
 #### Scenario: Consumer supplies an invalid placeholder identifier
 
 - **WHEN** a public entry contains a provider or content identifier whose length is not exactly 128 bytes
 - **THEN** the package SHALL reject the value rather than truncate or pad it
+
+#### Scenario: Consumer supplies extended attributes
+
+- **WHEN** a public entry contains extended attributes
+- **THEN** each name SHALL be validated against the `FILE_FULL_EA_INFORMATION` ASCII/name-length rules, each value SHALL fit its 16-bit length field, and `required: true` SHALL map to `FILE_NEED_EA` without exposing the native record layout
+
+#### Scenario: Consumer supplies a custom security descriptor
+
+- **WHEN** a public entry contains `securityDescriptor` bytes
+- **THEN** the package SHALL treat them as one serialized self-relative Windows security descriptor, copy the bytes across the public/native boundary, and reject malformed relative offsets before calling ProjectedFSLib
+
+#### Scenario: Consumer supplies alternate data streams
+
+- **WHEN** a public entry contains named alternate data streams
+- **THEN** each public stream name SHALL be unqualified and the package SHALL preserve its size and allocation-size values while keeping the native `:name:$DATA` representation private
 
 ### Requirement: Callback backing accepts synchronous and asynchronous host results
 
