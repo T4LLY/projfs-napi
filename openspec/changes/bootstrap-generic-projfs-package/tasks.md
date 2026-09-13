@@ -13,31 +13,38 @@
 - [x] 2.2 Establish the N-API build/load boundary without introducing demand-runtime dependencies.
 - [x] 2.3 Add package-level Windows test and example directories without implementing demand-runtime adapters.
 
-## 3. Native provider core
+## 3. Windows / ProjectedFSLib boundary
 
-- [ ] 3.1 Implement provider lifecycle, callback instance ownership, ordered shutdown, and native error translation.
-- [ ] 3.2 Implement asynchronous command registration, exactly-once completion, cancellation races, and shutdown races.
-- [ ] 3.3 Implement namespace enumeration, placeholder operations, file-data hydration, state inspection, update/delete behavior, and extended placeholder data in their dedicated modules.
-- [ ] 3.4 Implement notification mapping and provider event translation independently from N-API.
+- [x] 3.1 Pin the Windows binding surface used by the native crate so SDK/binding upgrades cannot silently change the supported ProjFS surface.
+- [x] 3.2 Isolate HRESULT translation, UTF-16 input handling, and provider-defined 128-byte placeholder version identifiers under `native/src/windows/`.
+- [x] 3.3 Add domain-neutral wrappers for virtualization-root marking, file-name comparison/matching, on-disk file state, negative-path-cache clearing, and virtualization-instance information.
+- [x] 3.4 Keep raw `PRJ_CALLBACKS`, native instance-context pointers, and `PrjStartVirtualizing` ownership private to the Windows adapter until provider lifecycle is implemented.
 
-## 4. Backing implementations and TypeScript API
+## 4. Native provider core
 
-- [ ] 4.1 Define the core-facing backing abstraction without Node/N-API types.
-- [ ] 4.2 Implement native local-file backing with direct ranged reads in Rust.
-- [ ] 4.3 Implement the N-API callback-backed adapter without making provider/core modules depend on N-API.
-- [ ] 4.4 Implement the public TypeScript provider, entry, backing-store, notification, and error APIs.
+- [ ] 4.1 Implement provider lifecycle, callback instance ownership, ordered shutdown, and native error translation.
+- [ ] 4.2 Implement asynchronous command registration, exactly-once completion, cancellation races, and shutdown races.
+- [ ] 4.3 Implement namespace enumeration, placeholder operations, file-data hydration, state inspection, update/delete behavior, and extended placeholder data in their dedicated modules.
+- [ ] 4.4 Implement notification mapping and provider event translation independently from N-API.
 
-## 5. Full ProjFS surface
+## 5. Backing implementations and TypeScript API
 
-- [ ] 5.1 Build a conformance inventory from the provider-facing ProjectedFSLib surface in the pinned Windows SDK.
-- [ ] 5.2 Map every inventoried capability to a package operation, callback, state transition, or explicitly tested internal behavior.
-- [ ] 5.3 Cover lifecycle, enumeration, placeholders, hydration, notifications, cancellation, file state, virtualization instance information, negative-path cache control, and extended placeholder/symlink behavior.
-- [ ] 5.4 Fail verification if any provider-facing capability in the pinned SDK is silently unmapped.
+- [ ] 5.1 Define the core-facing backing abstraction without Node/N-API types.
+- [ ] 5.2 Implement native local-file backing with direct ranged reads in Rust.
+- [ ] 5.3 Implement the N-API callback-backed adapter without making provider/core modules depend on N-API.
+- [ ] 5.4 Implement the public TypeScript provider, entry, backing-store, notification, and error APIs.
 
-## 6. Verification and examples
+## 6. Full ProjFS surface
 
-- [ ] 6.1 Add Rust unit tests for provider state machines, request ownership, namespace behavior, and notification mapping.
-- [ ] 6.2 Add Windows integration tests against real ProjFS for lifecycle, enumeration, hydration, mutation/state behavior, notifications, cancellation, and shutdown.
-- [ ] 6.3 Add a file-backed example that performs hydration without a JavaScript content callback.
-- [ ] 6.4 Add a callback-backed example that implements a dynamic provider entirely through the public TypeScript contract.
-- [ ] 6.5 Verify the repository contains no demand-runtime imports, types, or application-specific workspace semantics.
+- [ ] 6.1 Build a conformance inventory from the provider-facing ProjectedFSLib surface in the pinned Windows SDK.
+- [ ] 6.2 Map every inventoried capability to a package operation, callback, state transition, or explicitly tested internal behavior.
+- [ ] 6.3 Cover lifecycle, enumeration, placeholders, hydration, notifications, cancellation, file state, virtualization instance information, negative-path cache control, and extended placeholder/symlink behavior.
+- [ ] 6.4 Fail verification if any provider-facing capability in the pinned SDK is silently unmapped.
+
+## 7. Verification and examples
+
+- [ ] 7.1 Add Rust unit tests for provider state machines, request ownership, namespace behavior, and notification mapping.
+- [ ] 7.2 Add Windows integration tests against real ProjFS for lifecycle, enumeration, hydration, mutation/state behavior, notifications, cancellation, and shutdown.
+- [ ] 7.3 Add a file-backed example that performs hydration without a JavaScript content callback.
+- [ ] 7.4 Add a callback-backed example that implements a dynamic provider entirely through the public TypeScript contract.
+- [ ] 7.5 Verify the repository contains no demand-runtime imports, types, or application-specific workspace semantics.

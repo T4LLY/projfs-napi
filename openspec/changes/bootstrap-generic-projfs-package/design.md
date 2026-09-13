@@ -210,6 +210,27 @@ The TypeScript loader is private and accepts the napi-rs platform-tagged Windows
 
 Production module paths from the repository layout are created in Phase 2, but modules owned by later phases contain no placeholder behavior. They reserve file ownership only, preventing the repository scaffold from silently implementing future provider semantics.
 
+### 10. Phase 3 Windows boundary
+
+The Windows binding version is pinned exactly because the package defines "full support" against a known provider-facing ProjectedFSLib surface. Updating the binding baseline is therefore an explicit conformance event rather than an incidental dependency refresh.
+
+`native/src/windows/error.rs` owns HRESULT interpretation and common Win32 error identities. It returns native Rust errors and never constructs `napi::Error`; conversion to public JavaScript errors belongs to the N-API adapter.
+
+`native/src/windows/projfs.rs` owns UTF-16 conversion and the first safe value wrappers around ProjectedFSLib. Provider-defined placeholder identifiers are represented as exact 128-byte values. They are never silently truncated from strings.
+
+Phase 3 intentionally keeps `PRJ_CALLBACKS`, raw instance-context pointers, and the actual `PrjStartVirtualizing` call private inside the Windows adapter. The provider-lifecycle phase will add the callback bridge and lifetime ownership before any core module can start a virtualization instance. This prevents a temporary raw-FFI API from becoming an architectural dependency.
+
+The following operations are exposed to the native core only through domain-neutral wrappers in this phase:
+
+- mark a virtualization root or directory placeholder;
+- query on-disk ProjFS file state;
+- compare and match file names using ProjFS collation semantics;
+- detect ProjFS wildcard expressions;
+- clear the negative-path cache;
+- query virtualization instance ID and write alignment.
+
+Enumeration buffers, placeholder writes, file-data writes, update/delete controls, extended placeholder information, and command completion remain owned by their later native-core capability phases.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
