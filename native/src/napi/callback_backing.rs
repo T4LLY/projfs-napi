@@ -1,1 +1,406 @@
-// Reserved for the responsibility defined by OpenSpec; implemented in a later phase.
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use ::napi::{
+    Status,
+    bindgen_prelude::{BigInt, Buffer},
+    threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
+};
+use napi_derive::napi;
+
+use crate::{
+    backing::{
+        BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
+        DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
+    },
+    namespace::{NamespaceEntry, PlaceholderInfo},
+};
+
+use super::types::{
+    NativeBackingError, NativeDirectoryEnumerationRequest, NativeFileReadRequest,
+    NativeNamespaceEntry, NativePlaceholderInfo, NativePlaceholderRequest, file_data_from_buffer,
+};
+
+type PlaceholderCallback = ThreadsafeFunction<NativePlaceholderRequest, ()>;
+type EnumerationCallback = ThreadsafeFunction<NativeDirectoryEnumerationRequest, ()>;
+type FileReadCallback = ThreadsafeFunction<NativeFileReadRequest, ()>;
+
+/// Private N-API handle consumed by the TypeScript adapter in the next phase.
+///
+/// ProjFS worker threads enqueue owned request values through napi-rs
+/// `ThreadsafeFunction`s. JavaScript later resolves or rejects the opaque
+/// request id through this handle. The core-facing [`BackingSource`] contract
+/// therefore remains entirely independent from Node/N-API values.
+#[napi(js_name = "NativeCallbackBacking")]
+pub struct NativeCallbackBackingHandle {
+    inner: Arc<CallbackBacking>,
+}
+
+#[napi]
+impl NativeCallbackBackingHandle {
+    #[napi(constructor)]
+    pub fn new(
+        get_placeholder: Arc<PlaceholderCallback>,
+        enumerate_directory: Arc<EnumerationCallback>,
+        read_file: Arc<FileReadCallback>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(CallbackBacking::new(
+                get_placeholder,
+                enumerate_directory,
+                read_file,
+            )),
+        }
+    }
+
+    #[napi]
+    pub fn resolve_placeholder(
+        &self,
+        request_id: BigInt,
+        value: Option<NativePlaceholderInfo>,
+    ) -> ::napi::Result<()> {
+        let request_id = request_id_from_bigint(&request_id)?;
+        self.inner.resolve_placeholder(request_id, value)
+    }
+
+    #[napi]
+    pub fn resolve_directory(
+        &self,
+        request_id: BigInt,
+        entries: Vec<NativeNamespaceEntry>,
+    ) -> ::napi::Result<()> {
+        let request_id = request_id_from_bigint(&request_id)?;
+        self.inner.resolve_directory(request_id, entries)
+    }
+
+    #[napi]
+    pub fn resolve_file_read(&self, request_id: BigInt, data: Buffer) -> ::napi::Result<()> {
+        let request_id = request_id_from_bigint(&request_id)?;
+        self.inner.resolve_file_read(request_id, data)
+    }
+
+    #[napi]
+    pub fn reject(&self, request_id: BigInt, error: NativeBackingError) -> ::napi::Result<()> {
+        let request_id = request_id_from_bigint(&request_id)?;
+        self.inner.reject(request_id, error.into_core())
+    }
+}
+
+impl NativeCallbackBackingHandle {
+    pub(crate) fn backing_source(&self) -> Arc<dyn BackingSource> {
+        self.inner.clone()
+    }
+}
+
+struct PendingFileRead {
+    expected_length: u32,
+    completion: BackingCompletion<FileData>,
+}
+
+struct CallbackBacking {
+    next_request_id: AtomicU64,
+    get_placeholder: Arc<PlaceholderCallback>,
+    enumerate_directory: Arc<EnumerationCallback>,
+    read_file: Arc<FileReadCallback>,
+    pending_placeholders: Mutex<HashMap<u64, BackingCompletion<Option<PlaceholderInfo>>>>,
+    pending_directories: Mutex<HashMap<u64, BackingCompletion<Vec<NamespaceEntry>>>>,
+    pending_file_reads: Mutex<HashMap<u64, PendingFileRead>>,
+}
+
+impl CallbackBacking {
+    fn new(
+        get_placeholder: Arc<PlaceholderCallback>,
+        enumerate_directory: Arc<EnumerationCallback>,
+        read_file: Arc<FileReadCallback>,
+    ) -> Self {
+        Self {
+            next_request_id: AtomicU64::new(1),
+            get_placeholder,
+            enumerate_directory,
+            read_file,
+            pending_placeholders: Mutex::new(HashMap::new()),
+            pending_directories: Mutex::new(HashMap::new()),
+            pending_file_reads: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn allocate_request_id(&self) -> Result<u64, BackingError> {
+        self.next_request_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| {
+                BackingError::new(
+                    BackingErrorKind::Unavailable,
+                    "callback backing request id space exhausted",
+                )
+            })
+    }
+
+    fn resolve_placeholder(
+        &self,
+        request_id: u64,
+        value: Option<NativePlaceholderInfo>,
+    ) -> ::napi::Result<()> {
+        let completion = take_pending(&self.pending_placeholders, request_id, "placeholder")?;
+        let result = value.map(NativePlaceholderInfo::into_core).transpose();
+        completion.complete(result);
+        Ok(())
+    }
+
+    fn resolve_directory(
+        &self,
+        request_id: u64,
+        entries: Vec<NativeNamespaceEntry>,
+    ) -> ::napi::Result<()> {
+        let completion = take_pending(&self.pending_directories, request_id, "directory")?;
+        let result = entries
+            .into_iter()
+            .map(NativeNamespaceEntry::into_core)
+            .collect();
+        completion.complete(result);
+        Ok(())
+    }
+
+    fn resolve_file_read(&self, request_id: u64, data: Buffer) -> ::napi::Result<()> {
+        let pending = take_pending(&self.pending_file_reads, request_id, "file read")?;
+        let data = file_data_from_buffer(data);
+        let result = if data.as_slice().len() == pending.expected_length as usize {
+            Ok(data)
+        } else {
+            Err(BackingError::new(
+                BackingErrorKind::InvalidData,
+                format!(
+                    "callback file read returned {} bytes, expected {}",
+                    data.as_slice().len(),
+                    pending.expected_length
+                ),
+            ))
+        };
+        pending.completion.complete(result);
+        Ok(())
+    }
+
+    fn reject(&self, request_id: u64, error: BackingError) -> ::napi::Result<()> {
+        if let Some(completion) = remove_pending(&self.pending_placeholders, request_id) {
+            completion.complete(Err(error));
+            return Ok(());
+        }
+        if let Some(completion) = remove_pending(&self.pending_directories, request_id) {
+            completion.complete(Err(error));
+            return Ok(());
+        }
+        if let Some(pending) = remove_pending(&self.pending_file_reads, request_id) {
+            pending.completion.complete(Err(error));
+            return Ok(());
+        }
+
+        Err(unknown_request(request_id, "callback"))
+    }
+
+    fn dispatch_placeholder(
+        &self,
+        request: PlaceholderRequest,
+        completion: BackingCompletion<Option<PlaceholderInfo>>,
+    ) -> BackingDispatch<Option<PlaceholderInfo>> {
+        let request_id = match self.allocate_request_id() {
+            Ok(request_id) => request_id,
+            Err(error) => return BackingDispatch::fail(error),
+        };
+        lock(&self.pending_placeholders).insert(request_id, completion);
+
+        let status = self.get_placeholder.call(
+            Ok(NativePlaceholderRequest {
+                request_id: BigInt::from(request_id),
+                path: request.path().to_os_string(),
+            }),
+            ThreadsafeFunctionCallMode::NonBlocking,
+        );
+        if status != Status::Ok {
+            let _ = remove_pending(&self.pending_placeholders, request_id);
+            return BackingDispatch::fail(dispatch_error("placeholder", status));
+        }
+
+        BackingDispatch::pending()
+    }
+
+    fn dispatch_directory(
+        &self,
+        request: DirectoryEnumerationRequest,
+        completion: BackingCompletion<Vec<NamespaceEntry>>,
+    ) -> BackingDispatch<Vec<NamespaceEntry>> {
+        let request_id = match self.allocate_request_id() {
+            Ok(request_id) => request_id,
+            Err(error) => return BackingDispatch::fail(error),
+        };
+        lock(&self.pending_directories).insert(request_id, completion);
+
+        let status = self.enumerate_directory.call(
+            Ok(NativeDirectoryEnumerationRequest {
+                request_id: BigInt::from(request_id),
+                path: request.path().to_os_string(),
+            }),
+            ThreadsafeFunctionCallMode::NonBlocking,
+        );
+        if status != Status::Ok {
+            let _ = remove_pending(&self.pending_directories, request_id);
+            return BackingDispatch::fail(dispatch_error("directory enumeration", status));
+        }
+
+        BackingDispatch::pending()
+    }
+
+    fn dispatch_file_read(
+        &self,
+        request: FileReadRequest,
+        completion: BackingCompletion<FileData>,
+    ) -> BackingDispatch<FileData> {
+        let request_id = match self.allocate_request_id() {
+            Ok(request_id) => request_id,
+            Err(error) => return BackingDispatch::fail(error),
+        };
+        lock(&self.pending_file_reads).insert(
+            request_id,
+            PendingFileRead {
+                expected_length: request.length(),
+                completion,
+            },
+        );
+
+        let status = self.read_file.call(
+            Ok(NativeFileReadRequest {
+                request_id: BigInt::from(request_id),
+                path: request.path().to_os_string(),
+                byte_offset: BigInt::from(request.byte_offset()),
+                length: request.length(),
+            }),
+            ThreadsafeFunctionCallMode::NonBlocking,
+        );
+        if status != Status::Ok {
+            let _ = remove_pending(&self.pending_file_reads, request_id);
+            return BackingDispatch::fail(dispatch_error("file read", status));
+        }
+
+        BackingDispatch::pending()
+    }
+}
+
+impl BackingSource for CallbackBacking {
+    fn get_placeholder(
+        &self,
+        request: PlaceholderRequest,
+        completion: BackingCompletion<Option<PlaceholderInfo>>,
+    ) -> BackingDispatch<Option<PlaceholderInfo>> {
+        self.dispatch_placeholder(request, completion)
+    }
+
+    fn enumerate_directory(
+        &self,
+        request: DirectoryEnumerationRequest,
+        completion: BackingCompletion<Vec<NamespaceEntry>>,
+    ) -> BackingDispatch<Vec<NamespaceEntry>> {
+        self.dispatch_directory(request, completion)
+    }
+
+    fn read_file(
+        &self,
+        request: FileReadRequest,
+        completion: BackingCompletion<FileData>,
+    ) -> BackingDispatch<FileData> {
+        self.dispatch_file_read(request, completion)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn remove_pending<T>(pending: &Mutex<HashMap<u64, T>>, request_id: u64) -> Option<T> {
+    lock(pending).remove(&request_id)
+}
+
+fn take_pending<T>(
+    pending: &Mutex<HashMap<u64, T>>,
+    request_id: u64,
+    operation: &str,
+) -> ::napi::Result<T> {
+    remove_pending(pending, request_id).ok_or_else(|| unknown_request(request_id, operation))
+}
+
+fn unknown_request(request_id: u64, operation: &str) -> ::napi::Error {
+    ::napi::Error::from_reason(format!(
+        "unknown or already completed {operation} request id {request_id}"
+    ))
+}
+
+fn request_id_from_bigint(value: &BigInt) -> ::napi::Result<u64> {
+    let (negative, value, lossless) = value.get_u64();
+    if negative || !lossless || value == 0 {
+        return Err(::napi::Error::from_reason(
+            "callback request id must be a positive unsigned 64-bit bigint",
+        ));
+    }
+    Ok(value)
+}
+
+fn dispatch_error(operation: &str, status: Status) -> BackingError {
+    let kind = if status == Status::Closing {
+        BackingErrorKind::Cancelled
+    } else {
+        BackingErrorKind::Unavailable
+    };
+    BackingError::new(
+        kind,
+        format!("failed to dispatch callback-backed {operation}: {status:?}"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[test]
+    fn pending_completion_is_removed_before_it_runs() {
+        let observed = Arc::new(Mutex::new(false));
+        let sink = Arc::clone(&observed);
+        let completion = BackingCompletion::new(move |result: Result<FileData, BackingError>| {
+            assert!(result.is_ok());
+            *sink.lock().expect("test mutex") = true;
+        });
+        let pending = Mutex::new(HashMap::from([(
+            7,
+            PendingFileRead {
+                expected_length: 1,
+                completion,
+            },
+        )]));
+
+        let item = take_pending(&pending, 7, "file read").expect("pending request");
+        assert!(take_pending(&pending, 7, "file read").is_err());
+        item.completion.complete(Ok(FileData::new(vec![1])));
+        assert!(*observed.lock().expect("test mutex"));
+    }
+
+    #[test]
+    fn rejecting_unknown_id_is_detectable_without_touching_other_requests() {
+        let pending: Mutex<HashMap<u64, u32>> = Mutex::new(HashMap::from([(2, 10)]));
+        assert!(take_pending(&pending, 1, "placeholder").is_err());
+        assert_eq!(remove_pending(&pending, 2), Some(10));
+    }
+
+    #[test]
+    fn request_ids_must_be_lossless_and_nonzero() {
+        assert!(request_id_from_bigint(&BigInt::from(1_u64)).is_ok());
+        assert!(request_id_from_bigint(&BigInt::from(0_u64)).is_err());
+    }
+}

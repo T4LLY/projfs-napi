@@ -34,7 +34,7 @@
 
 - [x] 5.1 Define the core-facing backing abstraction without Node/N-API types.
 - [x] 5.2 Implement native local-file backing with direct ranged reads in Rust.
-- [ ] 5.3 Implement the N-API callback-backed adapter without making provider/core modules depend on N-API.
+- [x] 5.3 Implement the N-API callback-backed adapter without making provider/core modules depend on N-API.
 - [ ] 5.4 Implement the public TypeScript provider, entry, backing-store, notification, and error APIs.
 
 ## 6. Full ProjFS surface

@@ -46,6 +46,16 @@ The package SHALL support both a native file-backed mode for projected content t
 - **WHEN** a consumer supplies dynamic provider callbacks
 - **THEN** the package SHALL route the relevant provider operation through the callback contract and return its result to ProjFS using the corresponding provider semantics
 
+#### Scenario: Callback-backed operation settles after the native callback returns
+
+- **WHEN** a host callback resolves or rejects after the corresponding ProjFS callback has already returned pending
+- **THEN** the package SHALL retain the operation state needed to deliver that result exactly once without requiring the provider core to retain JavaScript or N-API values
+
+#### Scenario: Callback-backed operation returns invalid data
+
+- **WHEN** a host callback supplies metadata, placeholder version identifiers, namespace entries, or file bytes that violate the package contract
+- **THEN** the package SHALL fail that backing operation rather than truncate, normalize, or partially accept the invalid result
+
 #### Scenario: File-backed namespace does not mirror source storage
 
 - **WHEN** a projected file path is mapped to a local source file located elsewhere on disk

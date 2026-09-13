@@ -345,6 +345,16 @@ Namespace lookup also uses ProjectedFSLib name comparison component-by-component
 
 Ranged content reads remain entirely in Rust. `NativeFileBacking` opens the configured source and uses the Windows `FileExt::seek_read` positional read API until the complete requested range has been filled. A short read is not treated as success because Rust/Windows permits positional reads to return fewer bytes than requested. The backing source size is checked again for each non-empty read; deletion, replacement with a non-file, or size drift fails closed rather than serving bytes inconsistent with the projected metadata. The backing implementation returns owned bytes through `BackingSource`; ProjFS alignment and aligned-buffer ownership continue to belong to the hydration layer.
 
+### 20. Phase 13 N-API callback-backed adapter
+
+`native/src/napi/callback_backing.rs` is the only adapter that turns host-language callback work into the N-API-independent `BackingSource` contract. Each backing request is assigned a monotonic private request identifier and is inserted into an operation-specific pending registry before JavaScript is notified. The identifier is an adapter implementation detail and is not a public provider or ProjFS command identifier. It exists only so the private TypeScript/native bridge can settle the correct one-shot `BackingCompletion` after the originating ProjFS callback has returned pending.
+
+The adapter uses napi-rs `ThreadsafeFunction` values to enqueue owned placeholder, directory-enumeration, and ranged-read requests from ProjFS worker threads onto the JavaScript thread. It does not introduce a Rust async runtime and does not move N-API types into `native/src/backing/`, `provider/`, or `namespace/`. A dispatch that cannot be queued fails immediately and removes its pending completion before returning. A successful dispatch remains pending until exactly one resolve or reject operation removes the matching completion. Unknown, mismatched, or already-settled request identifiers are rejected rather than silently ignored.
+
+`native/src/napi/types.rs` owns conversion between private N-API values and core values. File sizes, timestamps, offsets, and private callback request identifiers use JavaScript `bigint` at this boundary so values are not narrowed through IEEE-754 numbers. Provider/content identifiers must contain exactly 128 bytes; callback-supplied namespace names and symlink targets are revalidated through the existing core constructors. Ranged-read completion must return exactly the number of bytes requested. Invalid host values therefore become `BackingErrorKind::InvalidData` rather than being truncated or partially accepted.
+
+The raw callback bridge intentionally uses explicit resolve/reject entry points rather than awaiting JavaScript promises inside Rust. Task 5.4 owns the private TypeScript wrapper that will accept the public callback contract, normalize either synchronous values or promises in JavaScript, and settle these native request identifiers. This keeps JavaScript promise scheduling out of the Rust provider core while still supporting asynchronous public callbacks.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
