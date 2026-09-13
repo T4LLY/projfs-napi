@@ -215,6 +215,12 @@ impl EnumerationSession {
         let Some(pattern) = self.search_expression.as_deref() else {
             return Ok(true);
         };
+        // Windows can surface an empty, non-NULL search expression for an
+        // ordinary unfiltered directory read. Treat it as the no-filter form
+        // so the provider does not compare every entry name against L"".
+        if pattern.is_empty() {
+            return Ok(true);
+        }
         if name_contains_wildcards(pattern)? {
             file_name_matches(name, pattern)
         } else {
@@ -337,6 +343,23 @@ mod tests {
         let result = session.fill(0, None, &entries(&["b", "a"]), &mut sink);
         assert_eq!(result.hresult(), HResult::new(S_OK));
         assert_eq!(sink.names.len(), 2);
+    }
+
+    #[test]
+    fn empty_search_expression_projects_all_entries() {
+        let mut session = EnumerationSession::new();
+        let current = entries(&["a.txt", "b.bin"]);
+        let mut sink = FakeSink::with_capacity(8);
+
+        let result = session.fill(0, Some(OsString::new()), &current, &mut sink);
+
+        assert_eq!(result.hresult(), HResult::new(S_OK));
+        assert_eq!(result.matched_item_count(), 2);
+        assert_eq!(result.projected_item_count(), 2);
+        assert_eq!(
+            sink.names,
+            vec![OsString::from("a.txt"), OsString::from("b.bin")]
+        );
     }
 
     #[test]
