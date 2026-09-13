@@ -986,16 +986,6 @@ impl VirtualizationContext {
         Ok(total_entries)
     }
 
-    pub(crate) fn instance_info(&self) -> Result<VirtualizationInstanceInfo> {
-        let mut raw = PRJ_VIRTUALIZATION_INSTANCE_INFO::default();
-        let hresult = unsafe { PrjGetVirtualizationInstanceInfo(self.raw, &mut raw) };
-        ProjectedFsError::from_hresult("PrjGetVirtualizationInstanceInfo", hresult)?;
-        Ok(VirtualizationInstanceInfo {
-            instance_id: VirtualizationInstanceId::from_guid(raw.InstanceID),
-            write_alignment: raw.WriteAlignment,
-        })
-    }
-
     pub(crate) fn begin_stop(&self) {
         if let Some(callback_instance) = self.callback_instance.as_ref() {
             callback_instance.begin_stop();
