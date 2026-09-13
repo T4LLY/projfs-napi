@@ -286,7 +286,7 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
 
     const created = join(current.root, "created.txt");
     const renamed = join(current.root, "renamed.txt");
-    await writeFile(created, "local file");
+    await writeFile(created, "local file", { flag: "wx" });
     await waitFor(
       () => notifications.some((event) => event.kind === "newFileCreated"),
       () => diagnostics.message("ProjFS did not deliver NEW_FILE_CREATED"),
