@@ -1,6 +1,9 @@
 mod napi;
 
 #[cfg(windows)]
+mod backing;
+
+#[cfg(windows)]
 mod namespace;
 
 #[cfg(windows)]

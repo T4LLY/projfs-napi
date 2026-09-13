@@ -66,6 +66,10 @@ BackingSource
 
 `NativeFileBacking` lives below the N-API boundary and performs local range reads directly in Rust. `NapiCallbackBacking` is implemented by the N-API layer against the same core-facing contract. Core modules therefore do not import N-API types.
 
+The core-facing contract is `BackingSource`. It receives owned request values for placeholder lookup, directory enumeration, and ranged file reads. Each operation returns either an inline `BackingDispatch::Complete` result or `BackingDispatch::Pending`. Pending operations receive a one-shot `BackingCompletion` continuation whose owned result can be delivered after the originating native callback has returned. This seam does not prescribe a Rust async runtime and does not expose N-API promises, JavaScript values, Win32 callback data, or ProjectedFSLib buffer ownership.
+
+Backing reads return owned file bytes. Alignment, ProjectedFSLib aligned-buffer allocation, chunk planning, and `PrjWriteFileData` remain namespace/provider responsibilities rather than backing-store responsibilities. The native file implementation may therefore perform direct ranged file I/O without moving hydration buffer ownership into the backing contract.
+
 The package must not require a snapshot model for all providers. A static/file-backed provider may use indexed immutable data internally, while a callback-backed provider may resolve namespace and content dynamically.
 
 ### 3. Win32 interop is isolated
