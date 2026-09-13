@@ -231,6 +231,23 @@ The following operations are exposed to the native core only through domain-neut
 
 Enumeration buffers, placeholder writes, file-data writes, update/delete controls, extended placeholder information, and command completion remain owned by their later native-core capability phases.
 
+### 11. Phase 4 virtualization lifecycle
+
+The provider lifecycle starts only a virtualization root that has already been designated as a ProjFS virtualization root. It does not call `PrjMarkDirectoryAsPlaceholder` on every start. Root designation is a one-time operation for a newly established virtualization instance, so root creation/reuse policy remains separate from start/stop ownership.
+
+The Windows adapter owns the `PRJ_CALLBACKS` table and the raw `InstanceContext` pointer. The provider core supplies an `Arc<dyn RequiredCallbacks>` containing only the five callbacks ProjFS requires for a synchronous provider. The adapter boxes that `Arc` at a stable address, passes only the opaque address to `PrjStartVirtualizing`, and reconstructs no ownership from callback threads. Raw callback structures therefore remain inside `native/src/windows/`.
+
+Callback trampolines convert raw callback arguments into lifetime-safe wrapper values before dispatch. A panic is contained at the FFI boundary and becomes `E_FAIL` rather than unwinding through ProjectedFSLib. Optional query, notification, and cancellation callbacks remain unset until their owning phases implement the corresponding semantics.
+
+Shutdown ordering is fixed as:
+
+1. mark the callback instance as stopping so newly entering required callbacks fail with `ERROR_OPERATION_ABORTED`;
+2. call `PrjStopVirtualizing`;
+3. only after the native instance has stopped, release the boxed callback instance context;
+4. make repeated provider-core close operations no-ops.
+
+`VirtualizationContext` is RAII-owned and performs the same ordered stop from `Drop`, so a native context cannot be leaked merely because an upper layer exits early. Async command draining is intentionally not part of this phase; exactly-once async completion and cancellation races remain task 4.2.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

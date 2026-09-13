@@ -1,1 +1,5 @@
-// Reserved for the responsibility defined by OpenSpec; implemented in a later phase.
+mod cancellation;
+mod lifecycle;
+mod requests;
+
+pub(crate) use lifecycle::{LifecycleState, ProviderLifecycle};

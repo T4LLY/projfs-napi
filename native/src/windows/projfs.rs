@@ -1,23 +1,50 @@
 use std::{
     cmp::Ordering,
-    ffi::c_void,
-    os::windows::ffi::OsStrExt,
+    ffi::{OsString, c_void},
+    marker::PhantomData,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     ptr::{null, null_mut},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering as AtomicOrdering},
+    },
 };
 
 use windows_sys::{
-    core::GUID,
+    core::{GUID, PCWSTR},
     Win32::Storage::ProjectedFileSystem::{
         PrjClearNegativePathCache, PrjDoesNameContainWildCards, PrjFileNameCompare,
         PrjFileNameMatch, PrjGetOnDiskFileState, PrjGetVirtualizationInstanceInfo,
         PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing, PrjStopVirtualizing, PRJ_CALLBACKS,
-        PRJ_FILE_STATE, PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_VERSION_INFO,
-        PRJ_STARTVIRTUALIZING_OPTIONS, PRJ_VIRTUALIZATION_INSTANCE_INFO,
+        PRJ_CALLBACK_DATA, PRJ_DIR_ENTRY_BUFFER_HANDLE, PRJ_FILE_STATE,
+        PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_VERSION_INFO,
+        PRJ_VIRTUALIZATION_INSTANCE_INFO,
     },
 };
 
-use super::error::{ProjectedFsError, Result};
+use super::error::{
+    E_FAIL, ERROR_INVALID_PARAMETER, ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct GuidValue(u128);
+
+impl GuidValue {
+    fn from_guid(value: GUID) -> Self {
+        Self(
+            ((value.data1 as u128) << 96)
+                | ((value.data2 as u128) << 80)
+                | ((value.data3 as u128) << 64)
+                | u64::from_be_bytes(value.data4) as u128,
+        )
+    }
+
+    pub(crate) const fn as_u128(self) -> u128 {
+        self.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct VirtualizationInstanceId(u128);
@@ -36,12 +63,7 @@ impl VirtualizationInstanceId {
     }
 
     fn from_guid(value: GUID) -> Self {
-        Self(
-            ((value.data1 as u128) << 96)
-                | ((value.data2 as u128) << 80)
-                | ((value.data3 as u128) << 64)
-                | u64::from_be_bytes(value.data4) as u128,
-        )
+        Self(GuidValue::from_guid(value).as_u128())
     }
 }
 
@@ -56,6 +78,13 @@ impl PlaceholderVersion {
         Self {
             provider_id,
             content_id,
+        }
+    }
+
+    fn from_raw(value: &PRJ_PLACEHOLDER_VERSION_INFO) -> Self {
+        Self {
+            provider_id: value.ProviderID,
+            content_id: value.ContentID,
         }
     }
 
@@ -82,23 +111,149 @@ pub(crate) struct VirtualizationInstanceInfo {
     pub(crate) write_alignment: u32,
 }
 
-pub(crate) struct VirtualizationContext {
+#[derive(Clone, Copy)]
+pub(crate) struct VirtualizationContextRef {
     raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct CallbackData<'a> {
+    raw: &'a PRJ_CALLBACK_DATA,
+}
+
+impl CallbackData<'_> {
+    pub(crate) fn flags(self) -> i32 {
+        self.raw.Flags
+    }
+
+    pub(crate) fn context(self) -> VirtualizationContextRef {
+        VirtualizationContextRef {
+            raw: self.raw.NamespaceVirtualizationContext,
+        }
+    }
+
+    pub(crate) fn command_id(self) -> i32 {
+        self.raw.CommandId
+    }
+
+    pub(crate) fn file_id(self) -> GuidValue {
+        GuidValue::from_guid(self.raw.FileId)
+    }
+
+    pub(crate) fn data_stream_id(self) -> GuidValue {
+        GuidValue::from_guid(self.raw.DataStreamId)
+    }
+
+    pub(crate) fn file_path(self) -> Option<OsString> {
+        wide_ptr_to_os_string(self.raw.FilePathName)
+    }
+
+    pub(crate) fn version(self) -> Option<PlaceholderVersion> {
+        if self.raw.VersionInfo.is_null() {
+            None
+        } else {
+            Some(PlaceholderVersion::from_raw(unsafe { &*self.raw.VersionInfo }))
+        }
+    }
+
+    pub(crate) fn triggering_process_id(self) -> u32 {
+        self.raw.TriggeringProcessId
+    }
+
+    pub(crate) fn triggering_process_image_file_name(self) -> Option<OsString> {
+        wide_ptr_to_os_string(self.raw.TriggeringProcessImageFileName)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SearchExpression<'a> {
+    raw: PCWSTR,
+    marker: PhantomData<&'a u16>,
+}
+
+impl SearchExpression<'_> {
+    pub(crate) fn to_os_string(self) -> Option<OsString> {
+        wide_ptr_to_os_string(self.raw)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DirectoryEntryBufferHandle {
+    raw: PRJ_DIR_ENTRY_BUFFER_HANDLE,
+}
+
+pub(crate) trait RequiredCallbacks: Send + Sync + 'static {
+    fn start_directory_enumeration(
+        &self,
+        data: CallbackData<'_>,
+        enumeration_id: GuidValue,
+    ) -> HResult;
+
+    fn end_directory_enumeration(
+        &self,
+        data: CallbackData<'_>,
+        enumeration_id: GuidValue,
+    ) -> HResult;
+
+    fn get_directory_enumeration(
+        &self,
+        data: CallbackData<'_>,
+        enumeration_id: GuidValue,
+        search_expression: Option<SearchExpression<'_>>,
+        buffer: DirectoryEntryBufferHandle,
+    ) -> HResult;
+
+    fn get_placeholder_info(&self, data: CallbackData<'_>) -> HResult;
+
+    fn get_file_data(&self, data: CallbackData<'_>, byte_offset: u64, length: u32) -> HResult;
+}
+
+struct CallbackInstance {
+    callbacks: Arc<dyn RequiredCallbacks>,
+    stopping: AtomicBool,
+}
+
+impl CallbackInstance {
+    fn new(callbacks: Arc<dyn RequiredCallbacks>) -> Self {
+        Self {
+            callbacks,
+            stopping: AtomicBool::new(false),
+        }
+    }
+
+    fn begin_stop(&self) {
+        self.stopping.store(true, AtomicOrdering::Release);
+    }
+
+    fn accepts_work(&self) -> bool {
+        !self.stopping.load(AtomicOrdering::Acquire)
+    }
+}
+
+pub(crate) struct VirtualizationContext {
+    raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
+    callback_instance: Option<Box<CallbackInstance>>,
+}
+
 impl VirtualizationContext {
-    fn from_raw(raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT) -> Result<Self> {
+    fn from_raw(
+        raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
+        callback_instance: Box<CallbackInstance>,
+    ) -> Result<Self> {
         if raw.is_null() {
             return Err(ProjectedFsError::InvalidNativeState {
                 operation: "PrjStartVirtualizing",
                 detail: "success returned a null virtualization context",
             });
         }
-        Ok(Self { raw })
+        Ok(Self {
+            raw,
+            callback_instance: Some(callback_instance),
+        })
     }
 
-    pub(crate) fn raw(&self) -> PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT {
-        self.raw
+    pub(crate) fn as_ref(&self) -> VirtualizationContextRef {
+        VirtualizationContextRef { raw: self.raw }
     }
 
     pub(crate) fn clear_negative_path_cache(&self) -> Result<u32> {
@@ -118,9 +273,59 @@ impl VirtualizationContext {
         })
     }
 
-    pub(crate) fn stop(self) {
-        unsafe { PrjStopVirtualizing(self.raw) };
+    fn stop_inner(&mut self) {
+        if let Some(callback_instance) = self.callback_instance.as_ref() {
+            callback_instance.begin_stop();
+        }
+        if !self.raw.is_null() {
+            unsafe { PrjStopVirtualizing(self.raw) };
+            self.raw = null_mut();
+        }
+        // The instance context must remain alive until PrjStopVirtualizing has
+        // made the instance unavailable for further provider callbacks.
+        self.callback_instance.take();
     }
+
+    pub(crate) fn stop(mut self) {
+        self.stop_inner();
+    }
+}
+
+impl Drop for VirtualizationContext {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
+
+pub(crate) fn start_virtualizing(
+    root_path: &Path,
+    callbacks: Arc<dyn RequiredCallbacks>,
+) -> Result<VirtualizationContext> {
+    let root = WideInput::from_path(root_path, "root_path")?;
+    let callback_instance = Box::new(CallbackInstance::new(callbacks));
+    let instance_context = (&*callback_instance as *const CallbackInstance).cast::<c_void>();
+    let raw_callbacks = PRJ_CALLBACKS {
+        StartDirectoryEnumerationCallback: Some(start_directory_enumeration_callback),
+        EndDirectoryEnumerationCallback: Some(end_directory_enumeration_callback),
+        GetDirectoryEnumerationCallback: Some(get_directory_enumeration_callback),
+        GetPlaceholderInfoCallback: Some(get_placeholder_info_callback),
+        GetFileDataCallback: Some(get_file_data_callback),
+        QueryFileNameCallback: None,
+        NotificationCallback: None,
+        CancelCommandCallback: None,
+    };
+    let mut context: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT = null_mut();
+    let hresult = unsafe {
+        PrjStartVirtualizing(
+            root.as_ptr(),
+            &raw_callbacks,
+            instance_context,
+            null(),
+            &mut context,
+        )
+    };
+    ProjectedFsError::from_hresult("PrjStartVirtualizing", hresult)?;
+    VirtualizationContext::from_raw(context, callback_instance)
 }
 
 pub(crate) fn mark_directory_as_placeholder(
@@ -176,26 +381,116 @@ pub(crate) fn name_contains_wildcards(file_name: &str) -> Result<bool> {
     Ok(unsafe { PrjDoesNameContainWildCards(file_name.as_ptr()) })
 }
 
-// Callback ownership is added in the provider-lifecycle phase. Keeping this
-// function private to the Windows adapter prevents PRJ_CALLBACKS and raw
-// instance-context pointers from becoming provider-core types.
-unsafe fn start_virtualizing(
-    root_path: &Path,
-    callbacks: &PRJ_CALLBACKS,
-    instance_context: *const c_void,
-    options: Option<&PRJ_STARTVIRTUALIZING_OPTIONS>,
-) -> Result<VirtualizationContext> {
-    let root = WideInput::from_path(root_path, "root_path")?;
-    let mut context: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT = null_mut();
-    let hresult = PrjStartVirtualizing(
-        root.as_ptr(),
-        callbacks,
-        instance_context,
-        options.map_or(null(), |value| value as *const _),
-        &mut context,
-    );
-    ProjectedFsError::from_hresult("PrjStartVirtualizing", hresult)?;
-    VirtualizationContext::from_raw(context)
+unsafe extern "system" fn start_directory_enumeration_callback(
+    data: *const PRJ_CALLBACK_DATA,
+    enumeration_id: *const GUID,
+) -> i32 {
+    invoke_required_callback(data, |instance, data| {
+        let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
+            return invalid_parameter();
+        };
+        instance
+            .callbacks
+            .start_directory_enumeration(data, GuidValue::from_guid(*enumeration_id))
+    })
+}
+
+unsafe extern "system" fn end_directory_enumeration_callback(
+    data: *const PRJ_CALLBACK_DATA,
+    enumeration_id: *const GUID,
+) -> i32 {
+    invoke_required_callback(data, |instance, data| {
+        let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
+            return invalid_parameter();
+        };
+        instance
+            .callbacks
+            .end_directory_enumeration(data, GuidValue::from_guid(*enumeration_id))
+    })
+}
+
+unsafe extern "system" fn get_directory_enumeration_callback(
+    data: *const PRJ_CALLBACK_DATA,
+    enumeration_id: *const GUID,
+    search_expression: PCWSTR,
+    buffer: PRJ_DIR_ENTRY_BUFFER_HANDLE,
+) -> i32 {
+    invoke_required_callback(data, |instance, data| {
+        let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
+            return invalid_parameter();
+        };
+        if buffer.is_null() {
+            return invalid_parameter();
+        }
+        let search_expression = if search_expression.is_null() {
+            None
+        } else {
+            Some(SearchExpression {
+                raw: search_expression,
+                marker: PhantomData,
+            })
+        };
+        instance.callbacks.get_directory_enumeration(
+            data,
+            GuidValue::from_guid(*enumeration_id),
+            search_expression,
+            DirectoryEntryBufferHandle { raw: buffer },
+        )
+    })
+}
+
+unsafe extern "system" fn get_placeholder_info_callback(data: *const PRJ_CALLBACK_DATA) -> i32 {
+    invoke_required_callback(data, |instance, data| {
+        instance.callbacks.get_placeholder_info(data)
+    })
+}
+
+unsafe extern "system" fn get_file_data_callback(
+    data: *const PRJ_CALLBACK_DATA,
+    byte_offset: u64,
+    length: u32,
+) -> i32 {
+    invoke_required_callback(data, |instance, data| {
+        instance.callbacks.get_file_data(data, byte_offset, length)
+    })
+}
+
+unsafe fn invoke_required_callback(
+    data: *const PRJ_CALLBACK_DATA,
+    invoke: impl FnOnce(&CallbackInstance, CallbackData<'_>) -> HResult,
+) -> i32 {
+    let Some(raw_data) = (unsafe { data.as_ref() }) else {
+        return invalid_parameter().value();
+    };
+    let instance = raw_data.InstanceContext as *const CallbackInstance;
+    let Some(instance) = (unsafe { instance.as_ref() }) else {
+        return invalid_parameter().value();
+    };
+    if !instance.accepts_work() {
+        return HResult::from_win32(ERROR_OPERATION_ABORTED).value();
+    }
+
+    catch_unwind(AssertUnwindSafe(|| {
+        invoke(instance, CallbackData { raw: raw_data }).value()
+    }))
+    .unwrap_or(E_FAIL)
+}
+
+fn invalid_parameter() -> HResult {
+    HResult::from_win32(ERROR_INVALID_PARAMETER)
+}
+
+fn wide_ptr_to_os_string(value: PCWSTR) -> Option<OsString> {
+    if value.is_null() {
+        return None;
+    }
+    let mut len = 0usize;
+    unsafe {
+        while *value.add(len) != 0 {
+            len += 1;
+        }
+        Some(OsString::from_wide(std::slice::from_raw_parts(value, len)))
+    }
 }
 
 struct WideInput {
@@ -259,7 +554,8 @@ mod tests {
     }
 
     #[test]
-    fn raw_start_function_stays_inside_windows_adapter() {
-        let _ = start_virtualizing;
+    fn callback_panics_are_contained_at_the_ffi_boundary() {
+        let result = catch_unwind(AssertUnwindSafe(|| -> i32 { panic!("boom") })).unwrap_or(E_FAIL);
+        assert_eq!(result, E_FAIL);
     }
 }

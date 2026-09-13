@@ -22,7 +22,7 @@
 
 ## 4. Native provider core
 
-- [ ] 4.1 Implement provider lifecycle, callback instance ownership, ordered shutdown, and native error translation.
+- [x] 4.1 Implement provider lifecycle, callback instance ownership, ordered shutdown, and native error translation.
 - [ ] 4.2 Implement asynchronous command registration, exactly-once completion, cancellation races, and shutdown races.
 - [ ] 4.3 Implement namespace enumeration, placeholder operations, file-data hydration, state inspection, update/delete behavior, and extended placeholder data in their dedicated modules.
 - [ ] 4.4 Implement notification mapping and provider event translation independently from N-API.
