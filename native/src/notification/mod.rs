@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 pub(crate) use event::{
     NotificationCompletion, NotificationDispatch, NotificationEvent, NotificationHandler,
-    NotificationResponse, SharedNotificationHandler, TriggeringProcess,
+    NotificationResponse, SharedNotificationHandler,
 };
 pub(crate) use mapping::{
-    NotificationKind, NotificationMapping, NotificationMappingError, NotificationMaskUpdate,
+    NotificationKind, NotificationMapping, NotificationMaskUpdate,
     NotificationSelection, NotificationSet,
 };
 

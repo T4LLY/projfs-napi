@@ -125,13 +125,6 @@ impl PlaceholderVersion {
         }
     }
 
-    fn from_raw(value: &PRJ_PLACEHOLDER_VERSION_INFO) -> Self {
-        Self {
-            provider_id: value.ProviderID,
-            content_id: value.ContentID,
-        }
-    }
-
     pub(super) fn to_raw(&self) -> PRJ_PLACEHOLDER_VERSION_INFO {
         PRJ_PLACEHOLDER_VERSION_INFO {
             ProviderID: self.provider_id,
@@ -523,24 +516,12 @@ impl CallbackData<'_> {
         self.raw.CommandId
     }
 
-    pub(crate) fn file_id(self) -> GuidValue {
-        GuidValue::from_guid(self.raw.FileId)
-    }
-
     pub(crate) fn data_stream_id(self) -> GuidValue {
         GuidValue::from_guid(self.raw.DataStreamId)
     }
 
     pub(crate) fn file_path(self) -> Option<OsString> {
         wide_ptr_to_os_string(self.raw.FilePathName)
-    }
-
-    pub(crate) fn version(self) -> Option<PlaceholderVersion> {
-        if self.raw.VersionInfo.is_null() {
-            None
-        } else {
-            Some(PlaceholderVersion::from_raw(unsafe { &*self.raw.VersionInfo }))
-        }
     }
 
     pub(crate) fn triggering_process_id(self) -> u32 {
@@ -1323,12 +1304,12 @@ unsafe extern "system" fn notification_callback(
             match kind {
                 NativeNotificationKind::FileOpened
                 | NativeNotificationKind::NewFileCreated
-                | NativeNotificationKind::FileOverwritten => unsafe {
+                | NativeNotificationKind::FileOverwritten => {
                     parameters.PostCreate.NotificationMask = mask.raw();
-                },
-                NativeNotificationKind::FileRenamed => unsafe {
+                }
+                NativeNotificationKind::FileRenamed => {
                     parameters.FileRenamed.NotificationMask = mask.raw();
-                },
+                }
                 _ => return invalid_parameter(),
             }
         }

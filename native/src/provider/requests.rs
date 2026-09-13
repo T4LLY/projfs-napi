@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::windows::{
-    CallbackData, CommandCallbacks, DirectoryEntryBufferHandle, ERROR_INVALID_PARAMETER,
+    CallbackData, CommandCallbacks, ERROR_INVALID_PARAMETER,
     ERROR_IO_PENDING, HResult, Result, VirtualizationContextRef,
 };
 
@@ -12,12 +12,6 @@ use super::cancellation::CancellationToken;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct RequestId(u64);
-
-impl RequestId {
-    pub(crate) const fn value(self) -> u64 {
-        self.0
-    }
-}
 
 #[derive(Clone, Debug)]
 pub(crate) struct AsyncCommand {
@@ -146,17 +140,6 @@ impl CommandCoordinator {
     pub(crate) fn complete(&self, request_id: RequestId, result: HResult) -> Result<bool> {
         self.complete_native(request_id, |context, command_id| {
             context.complete_command(command_id, result)
-        })
-    }
-
-    pub(crate) fn complete_enumeration(
-        &self,
-        request_id: RequestId,
-        result: HResult,
-        buffer: DirectoryEntryBufferHandle,
-    ) -> Result<bool> {
-        self.complete_native(request_id, |context, command_id| {
-            context.complete_enumeration_command(command_id, result, buffer)
         })
     }
 

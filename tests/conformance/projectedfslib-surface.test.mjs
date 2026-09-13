@@ -377,6 +377,8 @@ test("phase 26 keeps real-Windows integration verification wired to the public A
   assert.match(integration, /provider\.close\(\)/);
   assert.doesNotMatch(integration, /src\/native|loadNativeBinding|NativeProviderHandle/);
   assert.match(runner, /native:build:debug/);
+  assert.match(runner, /node_modules.*\.bin.*napi\.cmd/s);
+  assert.match(runner, /run npm install first/);
   assert.match(runner, /PROJFS_WINDOWS_TEST_ENTRY/);
 });
 

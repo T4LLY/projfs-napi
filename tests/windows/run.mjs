@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ if (process.platform !== "win32") {
   console.log("ProjFS Windows integration tests require Windows; skipping on this platform.");
   process.exitCode = 0;
 } else {
+  await assertDevDependencies();
   const workspace = await mkdtemp(join(tmpdir(), "projfs-windows-integration-"));
   try {
     const npm = npmInvocation();
@@ -57,6 +58,29 @@ if (process.platform !== "win32") {
     }
   } finally {
     await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+
+async function assertDevDependencies() {
+  const required = [
+    [join(projectRoot, "node_modules", ".bin", "napi.cmd"), "@napi-rs/cli"],
+    [join(projectRoot, "node_modules", "typescript", "bin", "tsc"), "typescript"],
+  ];
+
+  const missing = [];
+  for (const [path, packageName] of required) {
+    try {
+      await access(path);
+    } catch {
+      missing.push(packageName);
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Windows integration tests require installed devDependencies (${missing.join(", ")}); run npm install first`,
+    );
   }
 }
 

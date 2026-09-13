@@ -22,10 +22,6 @@ impl NotificationSet {
         self.0 & kind.bit() != 0
     }
 
-    pub(crate) const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
     pub(crate) fn to_native(self) -> NativeNotificationMask {
         let mut native = NativeNotificationMask::none();
         for kind in NotificationKind::ALL {
@@ -186,14 +182,6 @@ impl NotificationMapping {
         let root = root.into();
         validate_relative_root(&root)?;
         Ok(Self { root, selection })
-    }
-
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
-    }
-
-    pub(crate) const fn selection(&self) -> NotificationSelection {
-        self.selection
     }
 
     fn depth(&self) -> usize {
