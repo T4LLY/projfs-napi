@@ -379,7 +379,7 @@ mod tests {
 
         let error = result.expect_err("short provider id must fail");
         assert_eq!(error.kind(), BackingErrorKind::InvalidData);
-        assert!(error.message().contains("exactly 128 bytes"));
+        assert!(error.to_string().contains("exactly 128 bytes"));
     }
 
     #[test]
@@ -404,6 +404,6 @@ mod tests {
         .into_core();
 
         assert_eq!(error.kind(), BackingErrorKind::AccessDenied);
-        assert_eq!(error.message(), "denied");
+        assert_eq!(error.to_string(), "denied");
     }
 }

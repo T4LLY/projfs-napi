@@ -204,10 +204,6 @@ impl ProviderLifecycle {
         })
     }
 
-    pub(crate) fn state(&self) -> LifecycleState {
-        self.state
-    }
-
     pub(crate) fn context(&self) -> Option<VirtualizationContextRef> {
         self.context.as_ref().map(VirtualizationContext::as_ref)
     }
@@ -333,15 +329,15 @@ mod tests {
             operations: Arc::new(OperationTracker::default()),
         };
 
-        assert_eq!(lifecycle.state(), LifecycleState::Running);
+        assert_eq!(lifecycle.state, LifecycleState::Running);
         lifecycle.begin_operation_drain().wait();
-        assert_eq!(lifecycle.state(), LifecycleState::Stopping);
+        assert_eq!(lifecycle.state, LifecycleState::Stopping);
 
         lifecycle.close();
-        assert_eq!(lifecycle.state(), LifecycleState::Stopped);
+        assert_eq!(lifecycle.state, LifecycleState::Stopped);
         assert!(!CommandCallbacks::callback_started(commands.as_ref(), 99));
 
         lifecycle.close();
-        assert_eq!(lifecycle.state(), LifecycleState::Stopped);
+        assert_eq!(lifecycle.state, LifecycleState::Stopped);
     }
 }

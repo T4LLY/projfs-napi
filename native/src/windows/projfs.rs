@@ -590,18 +590,6 @@ impl FileBasicInfo {
         }
     }
 
-    pub(crate) const fn is_directory(self) -> bool {
-        self.is_directory
-    }
-
-    pub(crate) const fn file_size(self) -> i64 {
-        self.file_size
-    }
-
-    pub(crate) const fn file_attributes(self) -> u32 {
-        self.file_attributes
-    }
-
     pub(super) fn to_raw(self) -> PRJ_FILE_BASIC_INFO {
         PRJ_FILE_BASIC_INFO {
             IsDirectory: self.is_directory,
@@ -1388,10 +1376,6 @@ impl WideInput {
         Self::from_units(units, field)
     }
 
-    fn from_str(value: &str, field: &'static str) -> Result<Self> {
-        Self::from_os_str(OsStr::new(value), field)
-    }
-
     fn from_os_str(value: &OsStr, field: &'static str) -> Result<Self> {
         Self::from_units(value.encode_wide().collect(), field)
     }
@@ -1415,13 +1399,13 @@ mod tests {
 
     #[test]
     fn utf16_input_is_null_terminated() {
-        let value = WideInput::from_str("abc", "value").expect("valid input");
+        let value = WideInput::from_os_str(OsStr::new("abc"), "value").expect("valid input");
         assert_eq!(value.units, vec![b'a' as u16, b'b' as u16, b'c' as u16, 0]);
     }
 
     #[test]
     fn utf16_input_rejects_interior_nul() {
-        let error = match WideInput::from_str("a\0b", "value") {
+        let error = match WideInput::from_os_str(OsStr::new("a\0b"), "value") {
             Ok(_) => panic!("interior NUL should be rejected"),
             Err(error) => error,
         };
@@ -1439,7 +1423,7 @@ mod tests {
 
     #[test]
     fn symlink_extended_info_points_at_full_target() {
-        let target = WideInput::from_str("..\\target", "target").expect("target");
+        let target = WideInput::from_os_str(OsStr::new("..\\target"), "target").expect("target");
         let extended = build_symlink_extended_info(&target);
         assert_eq!(extended.InfoType, PRJ_EXT_INFO_TYPE_SYMLINK);
         assert_eq!(extended.NextInfoOffset, 0);
