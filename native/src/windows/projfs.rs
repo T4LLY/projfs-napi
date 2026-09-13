@@ -946,15 +946,63 @@ impl CallbackInstance {
     }
 }
 
+struct NotificationMappingStorage {
+    // ProjFS can retain both the mapping array and each NotificationRoot pointer
+    // after PrjStartVirtualizing returns. Keep both allocations alive until the
+    // virtualization instance has been stopped.
+    _roots: Vec<WideInput>,
+    mappings: Vec<PRJ_NOTIFICATION_MAPPING>,
+}
+
+impl NotificationMappingStorage {
+    fn new(notification_mappings: &[NativeNotificationMapping]) -> Result<Self> {
+        let roots = notification_mappings
+            .iter()
+            .map(|mapping| WideInput::from_os_str(mapping.root(), "notification_root"))
+            .collect::<Result<Vec<_>>>()?;
+        let mappings = notification_mappings
+            .iter()
+            .zip(roots.iter())
+            .map(|(mapping, root)| PRJ_NOTIFICATION_MAPPING {
+                NotificationBitMask: mapping.mask.raw(),
+                NotificationRoot: root.as_ptr(),
+            })
+            .collect();
+        Ok(Self {
+            _roots: roots,
+            mappings,
+        })
+    }
+
+    fn count(&self) -> Result<u32> {
+        u32::try_from(self.mappings.len()).map_err(|_| {
+            ProjectedFsError::InvalidNativeState {
+                operation: "PrjStartVirtualizing",
+                detail: "notification mapping count exceeds the native u32 limit",
+            }
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.mappings.is_empty()
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut PRJ_NOTIFICATION_MAPPING {
+        self.mappings.as_mut_ptr()
+    }
+}
+
 pub(crate) struct VirtualizationContext {
     raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
     callback_instance: Option<Box<CallbackInstance>>,
+    notification_mappings: Option<NotificationMappingStorage>,
 }
 
 impl VirtualizationContext {
     fn from_raw(
         raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
         callback_instance: Box<CallbackInstance>,
+        notification_mappings: NotificationMappingStorage,
     ) -> Result<Self> {
         if raw.is_null() {
             return Err(ProjectedFsError::InvalidNativeState {
@@ -965,6 +1013,7 @@ impl VirtualizationContext {
         Ok(Self {
             raw,
             callback_instance: Some(callback_instance),
+            notification_mappings: Some(notification_mappings),
         })
     }
 
@@ -993,6 +1042,9 @@ impl VirtualizationContext {
             unsafe { PrjStopVirtualizing(self.raw) };
             self.raw = null_mut();
         }
+        // ProjFS may retain notification mapping pointers after start, so their
+        // backing allocations must outlive PrjStopVirtualizing.
+        self.notification_mappings.take();
         // The instance context must remain alive until PrjStopVirtualizing has
         // made the instance unavailable for further provider callbacks.
         self.callback_instance.take();
@@ -1044,24 +1096,9 @@ pub(crate) fn start_virtualizing(
         CancelCommandCallback: Some(cancel_command_callback),
     };
 
-    let notification_roots = notification_mappings
-        .iter()
-        .map(|mapping| WideInput::from_os_str(mapping.root(), "notification_root"))
-        .collect::<Result<Vec<_>>>()?;
-    let mut raw_notification_mappings = notification_mappings
-        .iter()
-        .zip(notification_roots.iter())
-        .map(|(mapping, root)| PRJ_NOTIFICATION_MAPPING {
-            NotificationBitMask: mapping.mask.raw(),
-            NotificationRoot: root.as_ptr(),
-        })
-        .collect::<Vec<_>>();
-    let notification_mapping_count = u32::try_from(raw_notification_mappings.len()).map_err(|_| {
-        ProjectedFsError::InvalidNativeState {
-            operation: "PrjStartVirtualizing",
-            detail: "notification mapping count exceeds the native u32 limit",
-        }
-    })?;
+    let mut notification_mapping_storage =
+        NotificationMappingStorage::new(&notification_mappings)?;
+    let notification_mapping_count = notification_mapping_storage.count()?;
     let notification_callback_registered = callback_instance.notifications.is_some();
     if notification_mappings.is_empty() {
         record_diagnostic(
@@ -1101,13 +1138,13 @@ pub(crate) fn start_virtualizing(
     };
     start_options.PoolThreadCount = options.pool_thread_count;
     start_options.ConcurrentThreadCount = options.concurrent_thread_count;
-    start_options.NotificationMappings = if raw_notification_mappings.is_empty() {
+    start_options.NotificationMappings = if notification_mapping_storage.is_empty() {
         null_mut()
     } else {
-        raw_notification_mappings.as_mut_ptr()
+        notification_mapping_storage.as_mut_ptr()
     };
     start_options.NotificationMappingsCount = notification_mapping_count;
-    let start_options_ptr = if options.is_default() && raw_notification_mappings.is_empty() {
+    let start_options_ptr = if options.is_default() && notification_mapping_storage.is_empty() {
         null()
     } else {
         &start_options
@@ -1137,7 +1174,7 @@ pub(crate) fn start_virtualizing(
         ),
     );
     ProjectedFsError::from_hresult("PrjStartVirtualizing", hresult)?;
-    VirtualizationContext::from_raw(context, callback_instance)
+    VirtualizationContext::from_raw(context, callback_instance, notification_mapping_storage)
 }
 
 pub(crate) fn mark_directory_as_placeholder(
@@ -1504,6 +1541,24 @@ mod tests {
             Err(error) => error,
         };
         assert_eq!(error, ProjectedFsError::InteriorNul { field: "value" });
+    }
+
+    #[test]
+    fn notification_mapping_storage_keeps_native_pointers_stable_when_moved() {
+        let mappings = [NativeNotificationMapping::new(
+            OsString::from("nested"),
+            NativeNotificationMask::none().with(NativeNotificationKind::NewFileCreated),
+        )];
+        let storage = NotificationMappingStorage::new(&mappings)
+            .expect("valid notification mapping");
+        let mappings_ptr = storage.mappings.as_ptr();
+        let root_ptr = storage.mappings[0].NotificationRoot;
+
+        let storage = Box::new(storage);
+
+        assert_eq!(storage.mappings.as_ptr(), mappings_ptr);
+        assert_eq!(storage.mappings[0].NotificationRoot, root_ptr);
+        assert_eq!(storage._roots[0].as_ptr(), root_ptr);
     }
 
     #[test]
