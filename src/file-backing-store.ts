@@ -1,2 +1,43 @@
-// Public responsibility reserved by OpenSpec; implemented in a later phase.
-export {};
+import type { BackingStore, StartedBackingStore } from "./backing-store.js";
+import { startBackingStore } from "./backing-store.js";
+import type { Entry } from "./entry.js";
+import { toNativePlaceholder } from "./entry.js";
+import { loadNativeBinding } from "./native.js";
+
+export interface FileBackingEntry {
+  readonly path: string;
+  readonly entry: Entry;
+  /** Local content source for ordinary projected files. */
+  readonly sourcePath?: string;
+}
+
+export class FileBackingStore implements BackingStore {
+  readonly #entries: readonly FileBackingEntry[];
+
+  constructor(entries: readonly FileBackingEntry[]) {
+    this.#entries = entries.map((entry) => ({
+      path: entry.path,
+      entry: {
+        ...entry.entry,
+        metadata: { ...entry.entry.metadata },
+        version: {
+          providerId: Uint8Array.from(entry.entry.version.providerId),
+          contentId: Uint8Array.from(entry.entry.version.contentId),
+        },
+      },
+      sourcePath: entry.sourcePath,
+    }));
+  }
+
+  [startBackingStore](root: string): StartedBackingStore {
+    const binding = loadNativeBinding();
+    const native = new binding.NativeFileBacking(
+      this.#entries.map((entry) => ({
+        path: entry.path,
+        placeholder: toNativePlaceholder(entry.entry),
+        sourcePath: entry.sourcePath,
+      })),
+    );
+    return { provider: native.startProvider(root), retain: native };
+  }
+}

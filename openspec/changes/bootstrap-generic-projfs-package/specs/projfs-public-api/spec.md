@@ -81,3 +81,45 @@ Later support for placeholder version data, extended metadata, notifications, fi
 
 - **WHEN** a later OpenSpec change adds a public type or operation
 - **THEN** that addition SHALL be assigned to the existing responsibility owner or SHALL explicitly justify a new responsibility boundary in `design.md`
+
+### Requirement: Public entry and placeholder values preserve ProjFS data
+
+The public API SHALL represent file/directory identity, file size, all four ProjFS timestamp fields, file attributes, exact provider/content placeholder identifiers, and optional symbolic-link targets without exposing raw Win32 structures. Provider and content identifiers SHALL each contain exactly 128 bytes.
+
+#### Scenario: Consumer supplies an invalid placeholder identifier
+
+- **WHEN** a public entry contains a provider or content identifier whose length is not exactly 128 bytes
+- **THEN** the package SHALL reject the value rather than truncate or pad it
+
+### Requirement: Callback backing accepts synchronous and asynchronous host results
+
+`CallbackBackingStore` SHALL accept either immediate values or promises for placeholder lookup, directory enumeration, and ranged file reads, and SHALL normalize both forms through the same native pending-operation contract.
+
+#### Scenario: Host callback returns an immediate value
+
+- **WHEN** a callback returns a valid value synchronously
+- **THEN** the package SHALL settle the corresponding native backing request with that value
+
+#### Scenario: Host callback resolves later
+
+- **WHEN** a callback returns a promise that resolves after the ProjFS callback has returned pending
+- **THEN** the package SHALL retain only the private adapter state required to settle that native request exactly once
+
+#### Scenario: Host callback rejects
+
+- **WHEN** a callback throws or its returned promise rejects
+- **THEN** the package SHALL translate that failure through `ProjFsError`/backing error semantics rather than allowing an unhandled JavaScript rejection to become provider state
+
+### Requirement: Public provider start does not silently redesignate a root
+
+`createProvider(options)` SHALL start the configured root as an existing ProjFS virtualization root and SHALL NOT call root-designation APIs on every provider start.
+
+#### Scenario: Consumer starts a previously designated root
+
+- **WHEN** `createProvider(options)` is given a valid designated virtualization root and backing store
+- **THEN** the package SHALL start the provider using the selected backing mode
+
+#### Scenario: Consumer supplies a root that cannot be started
+
+- **WHEN** ProjectedFSLib rejects the configured root
+- **THEN** `createProvider(options)` SHALL reject with `ProjFsError` and SHALL NOT return a provider handle

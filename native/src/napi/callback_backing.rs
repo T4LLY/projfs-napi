@@ -21,16 +21,32 @@ use crate::{
     namespace::{NamespaceEntry, PlaceholderInfo},
 };
 
-use super::types::{
-    NativeBackingError, NativeDirectoryEnumerationRequest, NativeFileReadRequest,
-    NativeNamespaceEntry, NativePlaceholderInfo, NativePlaceholderRequest, file_data_from_buffer,
+use super::{
+    provider::{start_provider, NativeProviderHandle},
+    types::{
+        file_data_from_buffer, NativeBackingError, NativeDirectoryEnumerationRequest,
+        NativeFileReadRequest, NativeNamespaceEntry, NativePlaceholderInfo,
+        NativePlaceholderRequest,
+    },
 };
 
-type PlaceholderCallback = ThreadsafeFunction<NativePlaceholderRequest, ()>;
-type EnumerationCallback = ThreadsafeFunction<NativeDirectoryEnumerationRequest, ()>;
-type FileReadCallback = ThreadsafeFunction<NativeFileReadRequest, ()>;
+// These callbacks carry only request values. `CalleeHandled = false` is
+// intentional: the default `true` form prepends an `Error | null` argument
+// when invoking JavaScript, which would not match the private unary callback
+// contract used by `src/backing-store.ts`.
+type PlaceholderCallback =
+    ThreadsafeFunction<NativePlaceholderRequest, (), NativePlaceholderRequest, Status, false>;
+type EnumerationCallback = ThreadsafeFunction<
+    NativeDirectoryEnumerationRequest,
+    (),
+    NativeDirectoryEnumerationRequest,
+    Status,
+    false,
+>;
+type FileReadCallback =
+    ThreadsafeFunction<NativeFileReadRequest, (), NativeFileReadRequest, Status, false>;
 
-/// Private N-API handle consumed by the TypeScript adapter in the next phase.
+/// Private N-API handle consumed by the TypeScript callback-backing adapter.
 ///
 /// ProjFS worker threads enqueue owned request values through napi-rs
 /// `ThreadsafeFunction`s. JavaScript later resolves or rejects the opaque
@@ -88,6 +104,11 @@ impl NativeCallbackBackingHandle {
     pub fn reject(&self, request_id: BigInt, error: NativeBackingError) -> ::napi::Result<()> {
         let request_id = request_id_from_bigint(&request_id)?;
         self.inner.reject(request_id, error.into_core())
+    }
+
+    #[napi]
+    pub fn start_provider(&self, root: std::ffi::OsString) -> ::napi::Result<NativeProviderHandle> {
+        start_provider(root, self.inner.clone())
     }
 }
 
@@ -215,10 +236,10 @@ impl CallbackBacking {
         lock(&self.pending_placeholders).insert(request_id, completion);
 
         let status = self.get_placeholder.call(
-            Ok(NativePlaceholderRequest {
+            NativePlaceholderRequest {
                 request_id: BigInt::from(request_id),
                 path: request.path().to_os_string(),
-            }),
+            },
             ThreadsafeFunctionCallMode::NonBlocking,
         );
         if status != Status::Ok {
@@ -241,10 +262,10 @@ impl CallbackBacking {
         lock(&self.pending_directories).insert(request_id, completion);
 
         let status = self.enumerate_directory.call(
-            Ok(NativeDirectoryEnumerationRequest {
+            NativeDirectoryEnumerationRequest {
                 request_id: BigInt::from(request_id),
                 path: request.path().to_os_string(),
-            }),
+            },
             ThreadsafeFunctionCallMode::NonBlocking,
         );
         if status != Status::Ok {
@@ -273,12 +294,12 @@ impl CallbackBacking {
         );
 
         let status = self.read_file.call(
-            Ok(NativeFileReadRequest {
+            NativeFileReadRequest {
                 request_id: BigInt::from(request_id),
                 path: request.path().to_os_string(),
                 byte_offset: BigInt::from(request.byte_offset()),
                 length: request.length(),
-            }),
+            },
             ThreadsafeFunctionCallMode::NonBlocking,
         );
         if status != Status::Ok {

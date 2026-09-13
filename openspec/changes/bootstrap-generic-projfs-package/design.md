@@ -267,7 +267,7 @@ Shutdown ordering is extended as follows:
 3. stop the virtualization instance;
 4. discard callback-local command records that could only have belonged to callbacks being drained by `PrjStopVirtualizing`.
 
-No timeout is used to guess that an in-flight completion is safe to abandon. The context remains valid until completion ownership has been resolved, so shutdown cannot race a `PrjCompleteCommand` call against `PrjStopVirtualizing`. Extended completion parameters for asynchronous enumeration and notification callbacks remain in their owning later phases.
+No timeout is used to guess that an in-flight completion is safe to abandon. The context remains valid until completion ownership has been resolved, so shutdown cannot race a `PrjCompleteCommand` call against `PrjStopVirtualizing`. Extended completion parameters for asynchronous enumeration are added when callback-backed enumeration is wired in Phase 14; asynchronous notification-mask completion remains in its later owning phase.
 
 ### 13. Phase 6 directory enumeration
 
@@ -354,6 +354,22 @@ The adapter uses napi-rs `ThreadsafeFunction` values to enqueue owned placeholde
 `native/src/napi/types.rs` owns conversion between private N-API values and core values. File sizes, timestamps, offsets, and private callback request identifiers use JavaScript `bigint` at this boundary so values are not narrowed through IEEE-754 numbers. Provider/content identifiers must contain exactly 128 bytes; callback-supplied namespace names and symlink targets are revalidated through the existing core constructors. Ranged-read completion must return exactly the number of bytes requested. Invalid host values therefore become `BackingErrorKind::InvalidData` rather than being truncated or partially accepted.
 
 The raw callback bridge intentionally uses explicit resolve/reject entry points rather than awaiting JavaScript promises inside Rust. Task 5.4 owns the private TypeScript wrapper that will accept the public callback contract, normalize either synchronous values or promises in JavaScript, and settle these native request identifiers. This keeps JavaScript promise scheduling out of the Rust provider core while still supporting asynchronous public callbacks.
+
+The napi-rs threadsafe functions use `CalleeHandled = false` because this bridge sends request values, not Node-style error-first results. The JavaScript callback therefore receives exactly one request argument. Dispatch failure is observed from the native `ThreadsafeFunction::call` status and is converted to a backing error before the request is exposed as pending.
+
+### 21. Phase 14 public TypeScript provider API
+
+`native/src/provider/runtime.rs` is the N-API-independent dispatcher that finally connects the Phase 4-10 provider core to `BackingSource`. Required ProjFS callbacks are translated into owned backing requests, and a backing result either completes inline or uses the Phase 5 command coordinator after `ERROR_IO_PENDING`. Placeholder writes, directory-enumeration state, aligned hydration, cancellation, and HRESULT mapping stay in Rust rather than being reimplemented in TypeScript.
+
+Asynchronous directory enumeration requires a distinct native completion path. ProjectedFSLib requires `PrjCompleteCommand` to receive `PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION` together with the original `PRJ_DIR_ENTRY_BUFFER_HANDLE`. The command coordinator therefore retains only the package's opaque, sendable buffer wrapper and constructs the non-`Send` SDK extended-parameter structure locally at the Windows call boundary. Ordinary asynchronous placeholder and file-data operations continue to use completion without extended parameters. Asynchronous notification mask completion remains outside this phase.
+
+The public TypeScript surface now owns the domain-neutral values previously reserved by Phase 1. `EntryMetadata` carries the `PRJ_FILE_BASIC_INFO` value set without exposing the Win32 struct; placeholder provider/content identifiers are byte arrays that must contain exactly 128 bytes; symbolic-link target information remains orthogonal to file/directory identity. `CallbackBackingStore` accepts synchronous values or promises for placeholder lookup, directory enumeration, and ranged reads. Its private wrapper normalizes both forms through promises and settles the Phase 13 request identifiers exactly once. `FileBackingStore` supplies an explicit projected-path to local-source mapping to the native direct-read implementation.
+
+`createProvider(options)` is the only public start boundary. It starts an already-designated ProjFS virtualization root through either backing implementation and returns the same `Provider` lifecycle object. Root designation remains a separate ProjFS capability and is not silently performed on each start. `Provider.close()` is asynchronous and idempotent at the public boundary and releases private adapter retention only after native shutdown has run.
+
+The callback adapter deliberately avoids a JavaScript/native strong-reference cycle. The returned `Provider` retains the private native backing handle for the running lifetime, while the JavaScript callback closures hold only `WeakRef`s to that handle. Closing the provider releases the strong retention, allowing the native threadsafe functions and any retired backing completions to be collected without making the backing store itself part of provider-core lifetime ownership.
+
+`src/native.ts` remains private and version-checks the native bridge. Phase 14 increments that private bridge version because provider start handles and native file-backed construction are now required by the TypeScript layer; this does not create a public versioned API. Notification value and mapping types are public in their Phase 1 ownership location, while operational notification registration/veto/mask APIs remain part of the full-surface capability work in task 6.
 
 ## Risks / Trade-offs
 

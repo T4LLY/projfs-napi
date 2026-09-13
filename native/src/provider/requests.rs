@@ -4,8 +4,8 @@ use std::{
 };
 
 use crate::windows::{
-    CallbackData, CommandCallbacks, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, HResult, Result,
-    VirtualizationContextRef,
+    CallbackData, CommandCallbacks, DirectoryEntryBufferHandle, ERROR_INVALID_PARAMETER,
+    ERROR_IO_PENDING, HResult, Result, VirtualizationContextRef,
 };
 
 use super::cancellation::CancellationToken;
@@ -144,11 +144,35 @@ impl CommandCoordinator {
     }
 
     pub(crate) fn complete(&self, request_id: RequestId, result: HResult) -> Result<bool> {
+        self.complete_native(request_id, |context, command_id| {
+            context.complete_command(command_id, result)
+        })
+    }
+
+    pub(crate) fn complete_enumeration(
+        &self,
+        request_id: RequestId,
+        result: HResult,
+        buffer: DirectoryEntryBufferHandle,
+    ) -> Result<bool> {
+        self.complete_native(request_id, |context, command_id| {
+            context.complete_enumeration_command(command_id, result, buffer)
+        })
+    }
+
+    /// Claim the one native completion before touching callback-scoped Win32
+    /// state. If cancellation or shutdown already retired the command, the
+    /// closure is not invoked and therefore cannot use a stale context/buffer.
+    pub(crate) fn complete_native(
+        &self,
+        request_id: RequestId,
+        complete: impl FnOnce(VirtualizationContextRef, i32) -> Result<()>,
+    ) -> Result<bool> {
         let Some(claim) = self.claim_completion(request_id) else {
             return Ok(false);
         };
 
-        let native_result = claim.context.complete_command(claim.command_id, result);
+        let native_result = complete(claim.context, claim.command_id);
         self.finish_completion(claim);
         native_result.map(|()| true)
     }

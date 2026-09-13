@@ -1,2 +1,25 @@
-// Public exports are added only when their feature contracts are implemented.
-export {};
+export { CallbackBackingStore } from "./backing-store.js";
+export type {
+  BackingStore,
+  CallbackBackingStoreCallbacks,
+  FileReadRequest,
+} from "./backing-store.js";
+export { FileBackingStore } from "./file-backing-store.js";
+export type { FileBackingEntry } from "./file-backing-store.js";
+export type {
+  DirectoryEntry,
+  Entry,
+  EntryKind,
+  EntryMetadata,
+  PlaceholderVersion,
+} from "./entry.js";
+export { ProjFsError } from "./errors.js";
+export type { ProjFsErrorCode } from "./errors.js";
+export type {
+  Notification,
+  NotificationKind,
+  NotificationMapping,
+  NotificationSelection,
+} from "./notifications.js";
+export { createProvider } from "./provider.js";
+export type { Provider, ProviderOptions } from "./provider.js";

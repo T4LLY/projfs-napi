@@ -2,12 +2,94 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export interface NativeProviderHandle {
+  close(): void;
+}
+
+export interface NativeEntryMetadata {
+  isDirectory: boolean;
+  fileSize: bigint;
+  creationTime: bigint;
+  lastAccessTime: bigint;
+  lastWriteTime: bigint;
+  changeTime: bigint;
+  fileAttributes: number;
+}
+
+export interface NativePlaceholderInfo {
+  metadata: NativeEntryMetadata;
+  providerId: Buffer;
+  contentId: Buffer;
+  symlinkTarget?: string;
+}
+
+export interface NativeNamespaceEntry {
+  name: string;
+  metadata: NativeEntryMetadata;
+  symlinkTarget?: string;
+}
+
+export type NativeBackingErrorKind =
+  | "NotFound"
+  | "AccessDenied"
+  | "InvalidData"
+  | "Cancelled"
+  | "Unavailable"
+  | "Other";
+
+export interface NativeBackingError {
+  kind: NativeBackingErrorKind;
+  message: string;
+}
+
+export interface NativePlaceholderRequest {
+  requestId: bigint;
+  path: string;
+}
+
+export interface NativeDirectoryEnumerationRequest {
+  requestId: bigint;
+  path: string;
+}
+
+export interface NativeFileReadRequest {
+  requestId: bigint;
+  path: string;
+  byteOffset: bigint;
+  length: number;
+}
+
+export interface NativeCallbackBackingHandle {
+  resolvePlaceholder(requestId: bigint, value: NativePlaceholderInfo | null): void;
+  resolveDirectory(requestId: bigint, entries: NativeNamespaceEntry[]): void;
+  resolveFileRead(requestId: bigint, data: Buffer): void;
+  reject(requestId: bigint, error: NativeBackingError): void;
+  startProvider(root: string): NativeProviderHandle;
+}
+
+export interface NativeFileBackingEntry {
+  path: string;
+  placeholder: NativePlaceholderInfo;
+  sourcePath?: string;
+}
+
+export interface NativeFileBackingHandle {
+  startProvider(root: string): NativeProviderHandle;
+}
+
 interface NativeBinding {
   nativeApiVersion(): number;
+  NativeCallbackBacking: new (
+    getPlaceholder: (request: NativePlaceholderRequest) => void,
+    enumerateDirectory: (request: NativeDirectoryEnumerationRequest) => void,
+    readFile: (request: NativeFileReadRequest) => void,
+  ) => NativeCallbackBackingHandle;
+  NativeFileBacking: new (entries: NativeFileBackingEntry[]) => NativeFileBackingHandle;
 }
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
+const NATIVE_API_VERSION = 2;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
@@ -27,7 +109,7 @@ export function loadNativeBinding(): NativeBinding {
   for (const candidate of candidates) {
     try {
       const binding = require(candidate) as NativeBinding;
-      if (binding.nativeApiVersion() !== 1) {
+      if (binding.nativeApiVersion() !== NATIVE_API_VERSION) {
         throw new Error("Unsupported ProjFS native API version");
       }
       return binding;

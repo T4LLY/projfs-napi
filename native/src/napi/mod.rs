@@ -3,10 +3,11 @@ use napi_derive::napi;
 #[cfg(windows)]
 mod callback_backing;
 #[cfg(windows)]
-mod types;
-
+mod file_backing;
 #[cfg(windows)]
-pub(crate) use callback_backing::NativeCallbackBackingHandle;
+mod provider;
+#[cfg(windows)]
+mod types;
 
 #[napi]
 pub fn native_api_version() -> u32 {

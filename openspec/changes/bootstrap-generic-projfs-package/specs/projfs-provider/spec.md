@@ -269,3 +269,12 @@ The native provider core SHALL represent every notification kind exposed by the 
 
 - **WHEN** ProjectedFSLib invokes the notification callback
 - **THEN** its command identifier SHALL enter the same cancellation and shutdown ownership tracking used by other provider callbacks before provider notification code runs
+
+### Requirement: Deferred directory enumeration uses extended completion
+
+When a callback-backed directory enumeration operation is deferred, the provider SHALL complete it with the original directory-entry buffer handle through the ProjectedFSLib enumeration extended-completion structure.
+
+#### Scenario: Directory backing resolves after the native callback returned pending
+
+- **WHEN** directory enumeration data becomes available after `PRJ_GET_DIRECTORY_ENUMERATION_CB` returned `ERROR_IO_PENDING`
+- **THEN** the provider SHALL fill the retained enumeration buffer and call `PrjCompleteCommand` with command type `PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION` and that same buffer handle

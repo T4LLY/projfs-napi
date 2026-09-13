@@ -27,6 +27,8 @@ use windows_sys::{
         PRJ_FILE_STATE_DIRTY_PLACEHOLDER, PRJ_FILE_STATE_FULL,
         PRJ_FILE_STATE_HYDRATED_PLACEHOLDER, PRJ_FILE_STATE_PLACEHOLDER,
         PRJ_FILE_STATE_TOMBSTONE, PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_INFO,
+        PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS, PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0,
+        PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_1, PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION,
         PRJ_NOTIFICATION, PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_DELETED,
         PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_MODIFIED,
         PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_NO_MODIFICATION, PRJ_NOTIFICATION_FILE_OPENED,
@@ -268,9 +270,48 @@ pub(crate) struct VirtualizationContextRef {
 
 impl VirtualizationContextRef {
     pub(crate) fn complete_command(self, command_id: i32, result: HResult) -> Result<()> {
+        self.complete_command_inner(command_id, result, null())
+    }
+
+    pub(crate) fn complete_enumeration_command(
+        self,
+        command_id: i32,
+        result: HResult,
+        buffer: DirectoryEntryBufferHandle,
+    ) -> Result<()> {
+        // Build the non-Send SDK structure only at the Win32 call boundary.
+        // Provider request state retains only our opaque, Copy buffer wrapper.
+        let extended = PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS {
+            CommandType: PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION,
+            Anonymous: PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0 {
+                Enumeration: PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_1 {
+                    DirEntryBufferHandle: buffer.raw,
+                },
+            },
+        };
+        self.complete_command_inner(command_id, result, &extended)
+    }
+
+    fn complete_command_inner(
+        self,
+        command_id: i32,
+        result: HResult,
+        extended: *const PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS,
+    ) -> Result<()> {
         let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
-        let hresult = unsafe { PrjCompleteCommand(context, command_id, result.value(), null()) };
+        let hresult = unsafe { PrjCompleteCommand(context, command_id, result.value(), extended) };
         ProjectedFsError::from_hresult("PrjCompleteCommand", hresult)
+    }
+
+    pub(crate) fn instance_info(self) -> Result<VirtualizationInstanceInfo> {
+        let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        let mut raw = PRJ_VIRTUALIZATION_INSTANCE_INFO::default();
+        let hresult = unsafe { PrjGetVirtualizationInstanceInfo(context, &mut raw) };
+        ProjectedFsError::from_hresult("PrjGetVirtualizationInstanceInfo", hresult)?;
+        Ok(VirtualizationInstanceInfo {
+            instance_id: VirtualizationInstanceId::from_guid(raw.InstanceID),
+            write_alignment: raw.WriteAlignment,
+        })
     }
 
     pub(crate) fn write_placeholder_info(
@@ -567,6 +608,12 @@ pub(crate) enum DirectoryEntryFill {
 pub(crate) struct DirectoryEntryBufferHandle {
     raw: PRJ_DIR_ENTRY_BUFFER_HANDLE,
 }
+
+// ProjFS explicitly supports retaining this opaque handle when an enumeration
+// callback returns ERROR_IO_PENDING and requires the same handle to be supplied
+// to PrjCompleteCommand. We never dereference it in Rust.
+unsafe impl Send for DirectoryEntryBufferHandle {}
+unsafe impl Sync for DirectoryEntryBufferHandle {}
 
 impl DirectoryEntryBufferHandle {
     pub(crate) fn fill_entry(

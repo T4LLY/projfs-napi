@@ -1,2 +1,138 @@
-// Public responsibility reserved by OpenSpec; implemented in a later phase.
-export {};
+import type { DirectoryEntry, Entry } from "./entry.js";
+import { toNativeDirectoryEntry, toNativePlaceholder } from "./entry.js";
+import { ProjFsError } from "./errors.js";
+import {
+  loadNativeBinding,
+  type NativeBackingError,
+  type NativeBackingErrorKind,
+  type NativeCallbackBackingHandle,
+  type NativeProviderHandle,
+} from "./native.js";
+
+export interface FileReadRequest {
+  readonly path: string;
+  readonly byteOffset: bigint;
+  readonly length: number;
+}
+
+export interface CallbackBackingStoreCallbacks {
+  getPlaceholder(path: string): Entry | null | Promise<Entry | null>;
+  enumerateDirectory(path: string): readonly DirectoryEntry[] | Promise<readonly DirectoryEntry[]>;
+  readFile(request: FileReadRequest): Uint8Array | Promise<Uint8Array>;
+}
+
+export const startBackingStore: unique symbol = Symbol("projfs.startBackingStore");
+
+export interface StartedBackingStore {
+  readonly provider: NativeProviderHandle;
+  /** Keep private adapter resources alive until Provider.close(). */
+  readonly retain: object;
+}
+
+export interface BackingStore {
+  readonly [startBackingStore]: (root: string) => StartedBackingStore;
+}
+
+export class CallbackBackingStore implements BackingStore {
+  readonly #callbacks: CallbackBackingStoreCallbacks;
+
+  constructor(callbacks: CallbackBackingStoreCallbacks) {
+    this.#callbacks = callbacks;
+  }
+
+  [startBackingStore](root: string): StartedBackingStore {
+    const binding = loadNativeBinding();
+    let nativeRef: WeakRef<NativeCallbackBackingHandle> | undefined;
+    const getNative = (): NativeCallbackBackingHandle | undefined => nativeRef?.deref();
+
+    const native = new binding.NativeCallbackBacking(
+      (request) => {
+        settle(
+          request.requestId,
+          () => this.#callbacks.getPlaceholder(request.path),
+          (value) => getNative()?.resolvePlaceholder(
+            request.requestId,
+            value === null ? null : toNativePlaceholder(value),
+          ),
+          getNative,
+        );
+      },
+      (request) => {
+        settle(
+          request.requestId,
+          () => this.#callbacks.enumerateDirectory(request.path),
+          (entries) => getNative()?.resolveDirectory(
+            request.requestId,
+            Array.from(entries, toNativeDirectoryEntry),
+          ),
+          getNative,
+        );
+      },
+      (request) => {
+        settle(
+          request.requestId,
+          () => this.#callbacks.readFile({
+            path: request.path,
+            byteOffset: request.byteOffset,
+            length: request.length,
+          }),
+          (data) => {
+            if (!(data instanceof Uint8Array)) {
+              throw new ProjFsError("invalidData", "readFile must return Uint8Array");
+            }
+            getNative()?.resolveFileRead(request.requestId, Buffer.from(data));
+          },
+          getNative,
+        );
+      },
+    );
+    nativeRef = new WeakRef(native);
+
+    return { provider: native.startProvider(root), retain: native };
+  }
+}
+
+function settle<T>(
+  requestId: bigint,
+  invoke: () => T | Promise<T>,
+  resolve: (value: T) => void,
+  getNative: () => NativeCallbackBackingHandle | undefined,
+): void {
+  void Promise.resolve()
+    .then(invoke)
+    .then(resolve)
+    .catch((error: unknown) => {
+      try {
+        getNative()?.reject(requestId, toNativeBackingError(error));
+      } catch {
+        // The native request may already have been cancelled or retired. There
+        // is no second completion to issue from JavaScript in that case.
+      }
+    });
+}
+
+function toNativeBackingError(error: unknown): NativeBackingError {
+  if (error instanceof ProjFsError) {
+    return {
+      kind: backingKind(error.code),
+      message: error.message,
+    };
+  }
+  return {
+    kind: "Other",
+    message: error instanceof Error ? error.message : String(error),
+  };
+}
+
+function backingKind(code: ProjFsError["code"]): NativeBackingErrorKind {
+  switch (code) {
+    case "notFound": return "NotFound";
+    case "accessDenied": return "AccessDenied";
+    case "invalidArgument":
+    case "invalidData": return "InvalidData";
+    case "cancelled": return "Cancelled";
+    case "unavailable": return "Unavailable";
+    case "native":
+    case "other": return "Other";
+  }
+}
