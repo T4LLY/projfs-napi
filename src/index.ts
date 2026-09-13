@@ -28,3 +28,5 @@ export type {
   ProviderOptions,
   VirtualizationInstanceInfo,
 } from "./provider.js";
+export { getOnDiskFileState } from "./state.js";
+export type { OnDiskState } from "./state.js";

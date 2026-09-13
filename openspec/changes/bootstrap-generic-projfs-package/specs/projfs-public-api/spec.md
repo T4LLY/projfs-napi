@@ -34,7 +34,7 @@ The package SHALL expose `createProvider(options)` as the creation boundary for 
 
 ### Requirement: Stable public symbol ownership
 
-The public TypeScript API SHALL organize its stable symbols by responsibility as follows: provider lifecycle in `provider.ts`; namespace values in `entry.ts`; callback backing contracts in `backing-store.ts`; native file-backed configuration in `file-backing-store.ts`; notification values and mappings in `notifications.ts`; and package errors in `errors.ts`.
+The public TypeScript API SHALL organize its stable symbols by responsibility as follows: provider lifecycle and root operations in `provider.ts`; namespace values in `entry.ts`; on-disk state inspection in `state.ts`; callback backing contracts in `backing-store.ts`; native file-backed configuration in `file-backing-store.ts`; notification values and mappings in `notifications.ts`; and package errors in `errors.ts`.
 
 #### Scenario: Consumer imports the package
 
@@ -185,3 +185,22 @@ The public `Provider` SHALL expose negative-path-cache invalidation whenever pro
 
 - **WHEN** `Provider.clearNegativePathCache()` is called after provider shutdown has begun
 - **THEN** the operation SHALL fail rather than using a released virtualization context
+
+### Requirement: On-disk ProjFS state inspection is asynchronous and context-free
+
+The public API SHALL expose `getOnDiskFileState(path)` as an asynchronous package operation taking the full filesystem path required by `PrjGetOnDiskFileState`. The operation SHALL NOT require a `Provider` handle solely to call an SDK function that has no virtualization-context parameter. The blocking native query SHALL execute outside both the JavaScript event loop and the shared libuv worker pool so provider callbacks can use either without being starved by the state query itself.
+
+#### Scenario: Consumer inspects an item in a running callback-backed provider
+
+- **WHEN** `getOnDiskFileState(path)` is called for an item whose native state query causes ProjectedFSLib to invoke provider callbacks
+- **THEN** the native state query SHALL execute outside both the JavaScript event loop and the shared libuv worker pool so callback-backed provider work can continue to run
+
+#### Scenario: State query succeeds
+
+- **WHEN** `PrjGetOnDiskFileState` returns a valid state from the pinned SDK
+- **THEN** the promise SHALL resolve with boolean `placeholder`, `hydratedPlaceholder`, `dirtyPlaceholder`, `full`, and `tombstone` fields without exposing the raw `PRJ_FILE_STATE` bitmask
+
+#### Scenario: State query returns an invalid native state
+
+- **WHEN** ProjectedFSLib returns unknown state bits or an invalid `FULL`/`TOMBSTONE` combination
+- **THEN** the operation SHALL reject rather than silently discarding or normalizing the invalid state

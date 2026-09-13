@@ -10,6 +10,8 @@ const cargoUrl = new URL("../../native/Cargo.toml", import.meta.url);
 
 const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
 const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
+const nativeStateUrl = new URL("../../native/src/napi/state.rs", import.meta.url);
+const publicStateUrl = new URL("../../src/state.ts", import.meta.url);
 
 const expectedFunctions = [
   "PrjAllocateAlignedBuffer",
@@ -140,6 +142,29 @@ test("phase 20 directory-placeholder marking is mapped", async () => {
     assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
     assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
   }
+});
+
+const phase21Mapped = [
+  ["functions", "PrjGetOnDiskFileState"],
+];
+
+test("phase 21 on-disk state inspection is mapped through an async public boundary", async () => {
+  const [inventory, nativeState, publicState] = await Promise.all([
+    loadInventory(),
+    readFile(nativeStateUrl, "utf8"),
+    readFile(publicStateUrl, "utf8"),
+  ]);
+  for (const [collection, name] of phase21Mapped) {
+    const entry = inventory[collection].find((candidate) => candidate.name === name);
+    assert.ok(entry, `${name} must remain in the conformance inventory`);
+    assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
+    assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
+  }
+  assert.match(nativeState, /thread::spawn\(move \|\|/);
+  assert.match(nativeState, /create_deferred::<NativeOnDiskState, _>/);
+  assert.doesNotMatch(nativeState, /AsyncTask/);
+  assert.match(nativeState, /inspect_on_disk\(&path\)/);
+  assert.match(publicState, /export async function getOnDiskFileState/);
 });
 
 test("private TypeScript and Rust native API versions stay synchronized", async () => {

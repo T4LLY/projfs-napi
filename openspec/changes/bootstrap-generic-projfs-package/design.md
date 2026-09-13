@@ -412,6 +412,16 @@ The caller owns virtualization-instance identity policy. `instanceId` is an opaq
 
 Because this adds a new private N-API operation, the Rust/TypeScript native bridge version advances together. The raw `PrjMarkDirectoryAsPlaceholder` call and Windows GUID representation remain isolated under `native/src/windows/`.
 
+### 27. Phase 21 asynchronous on-disk state inspection
+
+`src/state.ts` exposes `getOnDiskFileState(path)` / `OnDiskState` as a top-level package operation rather than placing context-free state inspection in `provider.ts` or on a `Provider` instance. The SDK function accepts a full filesystem path and does not require a virtualization context, so tying it to one provider handle would add lifecycle ownership that ProjectedFSLib itself does not have.
+
+The operation is asynchronous at the JavaScript boundary by design. Microsoft documents that querying an item inside a running virtualization instance may invoke callbacks in that provider and, depending on provider design, may deadlock. Running the blocking ProjectedFSLib call directly on the JavaScript thread would be especially unsafe for `CallbackBackingStore`, because a callback induced by the query may need that same JavaScript thread. The N-API adapter therefore runs `inspect_on_disk` on a dedicated native thread and settles a napi-rs `JsDeferred` back on the JavaScript thread. It deliberately does not consume the shared libuv worker pool, because a callback induced by the query may itself depend on libuv-backed JavaScript I/O.
+
+The public `OnDiskState` value preserves the five states exposed by the pinned SDK: placeholder, hydrated placeholder, dirty placeholder, full, and tombstone. The existing Windows boundary continues to reject unknown bits and invalid combinations such as `FULL` or `TOMBSTONE` combined with another state. No raw `PRJ_FILE_STATE` value crosses the native or public boundary.
+
+This phase intentionally does not expose cached-item update/delete. Those operations require the running provider's virtualization context, so an asynchronous public operation must also prevent `Provider.close()` from releasing that context while mutation work is outstanding. That lifecycle lease is handled separately rather than weakening the Phase 4 shutdown ownership.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

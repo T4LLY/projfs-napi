@@ -6,7 +6,7 @@ use napi_derive::napi;
 use crate::{
     backing::{BackingError, BackingErrorKind, FileData},
     provider::ProviderStartOptions,
-    namespace::{EntryMetadata, EntryKind, NamespaceEntry, PlaceholderInfo},
+    namespace::{EntryMetadata, EntryKind, NamespaceEntry, OnDiskState, PlaceholderInfo},
     windows::PlaceholderVersion,
 };
 
@@ -31,6 +31,27 @@ impl NativeProviderStartOptions {
 pub struct NativeVirtualizationInstanceInfo {
     pub instance_id: Buffer,
     pub write_alignment: u32,
+}
+
+#[napi(object)]
+pub struct NativeOnDiskState {
+    pub placeholder: bool,
+    pub hydrated_placeholder: bool,
+    pub dirty_placeholder: bool,
+    pub full: bool,
+    pub tombstone: bool,
+}
+
+impl NativeOnDiskState {
+    pub(crate) const fn from_core(state: OnDiskState) -> Self {
+        Self {
+            placeholder: state.is_placeholder(),
+            hydrated_placeholder: state.is_hydrated_placeholder(),
+            dirty_placeholder: state.is_dirty_placeholder(),
+            full: state.is_full(),
+            tombstone: state.is_tombstone(),
+        }
+    }
 }
 
 #[napi(object)]

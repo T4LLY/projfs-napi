@@ -209,6 +209,11 @@ The native provider core SHALL expose ProjFS on-disk state as domain-neutral val
 - **WHEN** the package inspects an existing projected file or directory with `PrjGetOnDiskFileState`
 - **THEN** placeholder, hydrated-placeholder, dirty-placeholder, full, and tombstone state SHALL be represented without exposing `PRJ_FILE_STATE` to upper layers
 
+#### Scenario: Public state inspection avoids the JavaScript callback deadlock boundary
+
+- **WHEN** the public package inspects on-disk state while a JavaScript callback-backed provider may receive callbacks from that query
+- **THEN** the blocking `PrjGetOnDiskFileState` call SHALL execute outside both the JavaScript event loop and the shared libuv worker pool, and its result SHALL be returned asynchronously
+
 #### Scenario: Pinned SDK cannot represent returned state
 
 - **WHEN** ProjectedFSLib returns file-state bits outside the package's pinned SDK surface or returns `FULL`/`TOMBSTONE` in a combination forbidden by the SDK contract

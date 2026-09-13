@@ -7,6 +7,8 @@ mod file_backing;
 #[cfg(windows)]
 mod provider;
 #[cfg(windows)]
+mod state;
+#[cfg(windows)]
 mod types;
 
 #[napi]

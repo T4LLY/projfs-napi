@@ -15,4 +15,4 @@ mod provider;
 #[cfg(windows)]
 mod windows;
 
-pub(crate) const NATIVE_API_VERSION: u32 = 5;
+pub(crate) const NATIVE_API_VERSION: u32 = 6;

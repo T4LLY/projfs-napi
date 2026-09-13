@@ -13,6 +13,14 @@ export interface NativeVirtualizationInstanceInfo {
   writeAlignment: number;
 }
 
+export interface NativeOnDiskState {
+  placeholder: boolean;
+  hydratedPlaceholder: boolean;
+  dirtyPlaceholder: boolean;
+  full: boolean;
+  tombstone: boolean;
+}
+
 export interface NativeProviderHandle {
   close(): void;
   clearNegativePathCache(): number;
@@ -92,6 +100,7 @@ export interface NativeFileBackingHandle {
 
 interface NativeBinding {
   nativeApiVersion(): number;
+  getOnDiskFileState(path: string): Promise<NativeOnDiskState>;
   NativeCallbackBacking: new (
     getPlaceholder: (request: NativePlaceholderRequest) => void,
     enumerateDirectory: (request: NativeDirectoryEnumerationRequest) => void,
@@ -109,7 +118,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 5;
+const NATIVE_API_VERSION = 6;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
