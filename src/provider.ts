@@ -4,6 +4,8 @@ import type { Entry, PlaceholderVersion } from "./entry.js";
 import { toNativePlaceholder, toNativePlaceholderVersion } from "./entry.js";
 import { asProjFsError, ProjFsError } from "./errors.js";
 import { loadNativeBinding, type NativeProviderHandle } from "./native.js";
+import type { NotificationOptions } from "./notifications.js";
+import { prepareNotificationRegistration } from "./notifications.js";
 import type { CachedItemMutationPolicy, CachedItemMutationResult } from "./state.js";
 import { fromNativeMutationResult, toNativeUpdatePolicy } from "./state.js";
 
@@ -64,6 +66,8 @@ export interface ProviderOptions {
   readonly poolThreadCount?: number;
   /** Maximum concurrent ProjFS callback workers. Zero or omitted uses the Windows default. */
   readonly concurrentThreadCount?: number;
+  /** Optional filesystem-operation notifications delivered through the shared provider lifecycle. */
+  readonly notifications?: NotificationOptions;
 }
 
 export interface VirtualizationInstanceInfo {
@@ -210,15 +214,21 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
     throw new ProjFsError("invalidArgument", "ProviderOptions.backing is required");
   }
 
+  const notifications = prepareNotificationRegistration(options.notifications);
   const startOptions: BackingStartOptions = {
     useNegativePathCache: optionalBoolean(options.negativePathCache, "negativePathCache"),
     poolThreadCount: optionalU32(options.poolThreadCount, "poolThreadCount"),
     concurrentThreadCount: optionalU32(options.concurrentThreadCount, "concurrentThreadCount"),
+    notificationHandler: notifications?.handler,
+    notificationMappings: notifications?.mappings,
   };
 
   try {
     const started = options.backing[startBackingStore](options.root, startOptions);
-    return new ProviderImpl(started.provider, started.retain);
+    return new ProviderImpl(started.provider, {
+      backing: started.retain,
+      notificationHandler: notifications?.handler,
+    });
   } catch (error) {
     throw asProjFsError(error, "failed to start ProjFS provider");
   }

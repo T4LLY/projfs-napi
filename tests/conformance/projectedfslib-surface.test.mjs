@@ -12,8 +12,15 @@ const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
 const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
 const nativeStateUrl = new URL("../../native/src/napi/state.rs", import.meta.url);
 const nativeProviderUrl = new URL("../../native/src/napi/provider.rs", import.meta.url);
+const nativeNotificationUrl = new URL("../../native/src/napi/notification.rs", import.meta.url);
+const providerNotificationRuntimeUrl = new URL(
+  "../../native/src/provider/notification_runtime.rs",
+  import.meta.url,
+);
+const windowsProjfsUrl = new URL("../../native/src/windows/projfs.rs", import.meta.url);
 const providerLifecycleUrl = new URL("../../native/src/provider/lifecycle.rs", import.meta.url);
 const publicProviderUrl = new URL("../../src/provider.ts", import.meta.url);
+const publicNotificationsUrl = new URL("../../src/notifications.ts", import.meta.url);
 const publicStateUrl = new URL("../../src/state.ts", import.meta.url);
 
 const expectedFunctions = [
@@ -213,6 +220,57 @@ test("phase 22 cached-item mutation is mapped through leased async provider oper
   );
   assert.match(publicState, /allowDirtyMetadata\?: boolean/);
   assert.match(publicState, /readonly applied: false; readonly blockers:/);
+});
+
+const phase23Mapped = [
+  ["callbacks", "PRJ_NOTIFICATION_CB"],
+  ["capabilityFamilies", "notification-values-and-masks"],
+  ["capabilityFamilies", "complete-command-extended-parameters"],
+];
+
+test("phase 23 notifications use asynchronous command completion without hiding remaining SDK gaps", async () => {
+  const [
+    inventory,
+    nativeNotification,
+    notificationRuntime,
+    windowsProjfs,
+    publicNotifications,
+    publicProvider,
+  ] = await Promise.all([
+    loadInventory(),
+    readFile(nativeNotificationUrl, "utf8"),
+    readFile(providerNotificationRuntimeUrl, "utf8"),
+    readFile(windowsProjfsUrl, "utf8"),
+    readFile(publicNotificationsUrl, "utf8"),
+    readFile(publicProviderUrl, "utf8"),
+  ]);
+
+  for (const [collection, name] of phase23Mapped) {
+    const key = collection === "capabilityFamilies" ? "id" : "name";
+    const entry = inventory[collection].find((candidate) => candidate[key] === name);
+    assert.ok(entry, `${name} must remain in the conformance inventory`);
+    assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
+    assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
+  }
+
+  const placeholderVariableData = inventory.capabilityFamilies.find(
+    ({ id }) => id === "placeholder-variable-data",
+  );
+  assert.ok(placeholderVariableData, "PRJ_PLACEHOLDER_INFO variable data must be inventoried");
+  assert.equal(typeof placeholderVariableData.gap, "string");
+  assert.equal("mapping" in placeholderVariableData, false);
+
+  assert.match(nativeNotification, /ThreadsafeFunctionCallMode::NonBlocking/);
+  assert.match(nativeNotification, /NotificationDispatch::Pending/);
+  assert.match(notificationRuntime, /register_async\(data\)/);
+  assert.match(notificationRuntime, /NativeNotificationResponse::pending\(\)/);
+  assert.match(notificationRuntime, /complete_notification_command/);
+  assert.match(windowsProjfs, /PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION/);
+  assert.match(windowsProjfs, /NotificationMask: mask\.raw\(\)/);
+  assert.match(publicNotifications, /Promise\.resolve\(\)/);
+  assert.match(publicNotifications, /export type NotificationMaskUpdate/);
+  assert.match(publicProvider, /readonly notifications\?: NotificationOptions/);
+  assert.match(publicProvider, /notificationHandler: notifications\?\.handler/);
 });
 
 test("private TypeScript and Rust native API versions stay synchronized", async () => {

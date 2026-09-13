@@ -404,6 +404,20 @@ mod tests {
     }
 
     #[test]
+    fn registered_command_is_retired_when_callback_returns_synchronously() {
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 16);
+        let command = coordinator.register_async(fake_data(16)).expect("register");
+        let success = HResult::new(0);
+
+        assert_eq!(
+            CommandCallbacks::callback_finished(&coordinator, 16, success),
+            success
+        );
+        assert!(coordinator.claim_completion(command.request_id()).is_none());
+    }
+
+    #[test]
     fn cancellation_after_pending_prevents_completion_claim() {
         let coordinator = CommandCoordinator::default();
         started(&coordinator, 21);

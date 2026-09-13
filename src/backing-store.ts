@@ -6,6 +6,8 @@ import {
   type NativeBackingError,
   type NativeBackingErrorKind,
   type NativeCallbackBackingHandle,
+  type NativeNotificationHandlerHandle,
+  type NativeNotificationMapping,
   type NativeProviderHandle,
 } from "./native.js";
 
@@ -28,6 +30,8 @@ export interface BackingStartOptions {
   readonly useNegativePathCache: boolean;
   readonly poolThreadCount: number;
   readonly concurrentThreadCount: number;
+  readonly notificationHandler?: NativeNotificationHandlerHandle;
+  readonly notificationMappings?: NativeNotificationMapping[];
 }
 
 export interface StartedBackingStore {
@@ -98,7 +102,20 @@ export class CallbackBackingStore implements BackingStore {
     );
     nativeRef = new WeakRef(native);
 
-    return { provider: native.startProvider(root, options), retain: native };
+    const nativeOptions = {
+      useNegativePathCache: options.useNegativePathCache,
+      poolThreadCount: options.poolThreadCount,
+      concurrentThreadCount: options.concurrentThreadCount,
+    };
+    return {
+      provider: native.startProvider(
+        root,
+        nativeOptions,
+        options.notificationHandler,
+        options.notificationMappings,
+      ),
+      retain: native,
+    };
   }
 }
 

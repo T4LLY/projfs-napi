@@ -1,3 +1,14 @@
+import { ProjFsError } from "./errors.js";
+import {
+  loadNativeBinding,
+  type NativeNotificationHandlerHandle,
+  type NativeNotificationHandlerResponse,
+  type NativeNotificationKind,
+  type NativeNotificationMapping,
+  type NativeNotificationMaskMode,
+  type NativeNotificationRequest,
+} from "./native.js";
+
 export type NotificationKind =
   | "fileOpened"
   | "newFileCreated"
@@ -29,4 +40,213 @@ export interface NotificationMapping {
   /** Path relative to the virtualization root. Empty means the root itself. */
   readonly root: string;
   readonly notifications: NotificationSelection;
+}
+
+export type NotificationMaskUpdate =
+  | "useExisting"
+  | "suppress"
+  | readonly NotificationKind[];
+
+export interface NotificationResponse {
+  /** Signed 32-bit HRESULT returned to ProjFS. Omit for S_OK. */
+  readonly hresult?: number;
+  /** Optional per-item notification mask update. */
+  readonly notificationMask?: NotificationMaskUpdate;
+}
+
+export type NotificationHandler = (
+  notification: Notification,
+) => void | NotificationResponse | Promise<void | NotificationResponse>;
+
+export interface NotificationOptions {
+  readonly handler: NotificationHandler;
+  /** Omit to use ProjectedFSLib's documented default notification set. */
+  readonly mappings?: readonly NotificationMapping[];
+}
+
+export interface PreparedNotificationRegistration {
+  readonly handler: NativeNotificationHandlerHandle;
+  readonly mappings: NativeNotificationMapping[];
+}
+
+const E_FAIL = -2147467259;
+
+const nativeKinds: Record<NotificationKind, NativeNotificationKind> = {
+  fileOpened: "FileOpened",
+  newFileCreated: "NewFileCreated",
+  fileOverwritten: "FileOverwritten",
+  preDelete: "PreDelete",
+  preRename: "PreRename",
+  preSetHardlink: "PreSetHardlink",
+  fileRenamed: "FileRenamed",
+  hardlinkCreated: "HardlinkCreated",
+  fileHandleClosedNoModification: "FileHandleClosedNoModification",
+  fileHandleClosedFileModified: "FileHandleClosedFileModified",
+  fileHandleClosedFileDeleted: "FileHandleClosedFileDeleted",
+  filePreConvertToFull: "FilePreConvertToFull",
+};
+
+const publicKinds = Object.fromEntries(
+  Object.entries(nativeKinds).map(([publicKind, nativeKind]) => [nativeKind, publicKind]),
+) as Record<NativeNotificationKind, NotificationKind>;
+
+export function prepareNotificationRegistration(
+  options: NotificationOptions | undefined,
+): PreparedNotificationRegistration | undefined {
+  if (options === undefined) {
+    return undefined;
+  }
+  if (options === null || typeof options !== "object") {
+    throw new ProjFsError("invalidArgument", "ProviderOptions.notifications must be an object");
+  }
+  if (typeof options.handler !== "function") {
+    throw new ProjFsError(
+      "invalidArgument",
+      "ProviderOptions.notifications.handler must be a function",
+    );
+  }
+  if (options.mappings !== undefined && !Array.isArray(options.mappings)) {
+    throw new ProjFsError(
+      "invalidArgument",
+      "ProviderOptions.notifications.mappings must be an array when provided",
+    );
+  }
+
+  const mappings = Array.from(options.mappings ?? [], toNativeMapping);
+  const binding = loadNativeBinding();
+  let nativeRef: WeakRef<NativeNotificationHandlerHandle> | undefined;
+  const native = new binding.NativeNotificationHandler((request) => {
+    settleNotification(request, options.handler, () => nativeRef?.deref());
+  });
+  nativeRef = new WeakRef(native);
+  return { handler: native, mappings };
+}
+
+function settleNotification(
+  request: NativeNotificationRequest,
+  handler: NotificationHandler,
+  getNative: () => NativeNotificationHandlerHandle | undefined,
+): void {
+  void Promise.resolve()
+    .then(() => handler(fromNativeNotification(request)))
+    .then(
+      (response) => completeNotification(request.requestId, response, getNative),
+      () => completeNative(request.requestId, failureResponse(), getNative),
+    );
+}
+
+function completeNotification(
+  requestId: bigint,
+  response: void | NotificationResponse,
+  getNative: () => NativeNotificationHandlerHandle | undefined,
+): void {
+  let nativeResponse: NativeNotificationHandlerResponse;
+  try {
+    nativeResponse = toNativeResponse(response);
+  } catch {
+    nativeResponse = failureResponse();
+  }
+  completeNative(requestId, nativeResponse, getNative);
+}
+
+function completeNative(
+  requestId: bigint,
+  response: NativeNotificationHandlerResponse,
+  getNative: () => NativeNotificationHandlerHandle | undefined,
+): void {
+  try {
+    getNative()?.resolveNotification(requestId, response);
+  } catch {
+    // Cancellation/shutdown may retire a pending notification before JavaScript
+    // settles. The native command coordinator already owns that race.
+  }
+}
+
+function fromNativeNotification(request: NativeNotificationRequest): Notification {
+  return {
+    kind: publicKinds[request.kind],
+    path: request.path,
+    destinationPath: request.destinationPath,
+    isDirectory: request.isDirectory,
+    deletedWasModified: request.deletedWasModified,
+    triggeringProcessId: request.triggeringProcessId,
+    triggeringProcessImageFileName: request.triggeringProcessImageFileName,
+  };
+}
+
+function toNativeMapping(mapping: NotificationMapping): NativeNotificationMapping {
+  if (mapping === null || typeof mapping !== "object") {
+    throw new ProjFsError("invalidArgument", "notification mappings must be objects");
+  }
+  if (typeof mapping.root !== "string") {
+    throw new ProjFsError("invalidArgument", "notification mapping root must be a string");
+  }
+  if (mapping.notifications === "suppress") {
+    return { root: mapping.root, mode: "Suppress", notifications: [] };
+  }
+  return {
+    root: mapping.root,
+    mode: "Events",
+    notifications: toNativeKinds(mapping.notifications, "notification mapping"),
+  };
+}
+
+function toNativeResponse(
+  response: void | NotificationResponse,
+): NativeNotificationHandlerResponse {
+  if (response === undefined) {
+    return { hresult: 0, notifications: [] };
+  }
+  if (response === null || typeof response !== "object") {
+    throw new ProjFsError("invalidData", "notification handler must return an object or undefined");
+  }
+
+  const hresult = response.hresult ?? 0;
+  if (!Number.isInteger(hresult) || hresult < -0x8000_0000 || hresult > 0x7fff_ffff) {
+    throw new ProjFsError("invalidData", "notification hresult must be a signed 32-bit integer");
+  }
+
+  const update = response.notificationMask;
+  if (update === undefined) {
+    return { hresult, notifications: [] };
+  }
+  if (update === "useExisting") {
+    return responseWithMask(hresult, "UseExisting", []);
+  }
+  if (update === "suppress") {
+    return responseWithMask(hresult, "Suppress", []);
+  }
+  return responseWithMask(
+    hresult,
+    "Events",
+    toNativeKinds(update, "notification mask update"),
+  );
+}
+
+function responseWithMask(
+  hresult: number,
+  maskMode: NativeNotificationMaskMode,
+  notifications: NativeNotificationKind[],
+): NativeNotificationHandlerResponse {
+  return { hresult, maskMode, notifications };
+}
+
+function failureResponse(): NativeNotificationHandlerResponse {
+  return { hresult: E_FAIL, notifications: [] };
+}
+
+function toNativeKinds(
+  kinds: readonly NotificationKind[],
+  field: string,
+): NativeNotificationKind[] {
+  if (!Array.isArray(kinds)) {
+    throw new ProjFsError("invalidArgument", `${field} must be an array or suppress`);
+  }
+  return (kinds as readonly NotificationKind[]).map((kind) => {
+    const native = nativeKinds[kind];
+    if (native === undefined) {
+      throw new ProjFsError("invalidArgument", `${field} contains an unknown notification kind`);
+    }
+    return native;
+  });
 }

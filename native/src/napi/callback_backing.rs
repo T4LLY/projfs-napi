@@ -22,6 +22,9 @@ use crate::{
 };
 
 use super::{
+    notification::{
+        NativeNotificationHandlerHandle, NativeNotificationMapping, notification_registration,
+    },
     provider::{start_provider, NativeProviderHandle},
     types::{
         file_data_from_buffer, NativeBackingError, NativeDirectoryEnumerationRequest,
@@ -111,8 +114,12 @@ impl NativeCallbackBackingHandle {
         &self,
         root: std::ffi::OsString,
         options: NativeProviderStartOptions,
+        notification_handler: Option<&NativeNotificationHandlerHandle>,
+        notification_mappings: Option<Vec<NativeNotificationMapping>>,
     ) -> ::napi::Result<NativeProviderHandle> {
-        start_provider(root, self.inner.clone(), options)
+        let notifications =
+            notification_registration(notification_handler, notification_mappings)?;
+        start_provider(root, self.inner.clone(), options, notifications)
     }
 }
 

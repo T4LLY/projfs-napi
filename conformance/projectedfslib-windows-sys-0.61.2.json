@@ -115,7 +115,7 @@
     },
     {
       "name": "PRJ_NOTIFICATION_CB",
-      "gap": "Native translation exists, but public Provider configuration does not yet register a notification handler; deferred notification completion is also not wired"
+      "mapping": "public ProviderOptions.notifications through asynchronous NativeNotificationHandler dispatch and the shared command coordinator"
     },
     {
       "name": "PRJ_CANCEL_COMMAND_CB",
@@ -132,6 +132,10 @@
       "mapping": "exact 128-byte provider/content identifiers are preserved"
     },
     {
+      "id": "placeholder-variable-data",
+      "gap": "PRJ_PLACEHOLDER_INFO EA, custom security descriptor, and alternate-stream variable-data regions are still zeroed and have no package model"
+    },
+    {
       "id": "extended-info-symlink",
       "mapping": "symlink extended information is supported for directory entries and placeholders"
     },
@@ -141,11 +145,11 @@
     },
     {
       "id": "notification-values-and-masks",
-      "gap": "All notification values are translated natively, but the public notification registration/handler path is not connected"
+      "mapping": "public notification mappings and handler responses preserve all notification values, suppression, existing-mask reuse, and supported per-item mask updates"
     },
     {
       "id": "complete-command-extended-parameters",
-      "gap": "Deferred enumeration uses extended completion; PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION is not yet mapped"
+      "mapping": "deferred enumeration and asynchronous notification callbacks use their corresponding PrjCompleteCommand extended-parameter variants"
     },
     {
       "id": "start-virtualizing-flags",
