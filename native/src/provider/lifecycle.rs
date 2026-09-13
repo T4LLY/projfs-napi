@@ -276,3 +276,76 @@ impl Drop for ProviderLifecycle {
         self.close();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{
+            Arc,
+            mpsc::{self, TryRecvError},
+        },
+        thread,
+        time::Duration,
+    };
+
+    use super::*;
+    use crate::windows::CommandCallbacks;
+
+    #[test]
+    fn operation_drain_rejects_new_leases_and_waits_for_existing_work() {
+        let tracker = Arc::new(OperationTracker::default());
+        let lease = tracker
+            .acquire(VirtualizationContextRef::for_test())
+            .expect("initial lease");
+        tracker.stop_accepting();
+
+        assert!(matches!(
+            tracker.acquire(VirtualizationContextRef::for_test()),
+            Err(ProjectedFsError::InvalidNativeState {
+                operation: "provider operation",
+                detail: "provider is stopping",
+            })
+        ));
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let drain = ProviderOperationDrain {
+            tracker: tracker.clone(),
+        };
+        let waiter = thread::spawn(move || {
+            entered_tx.send(()).expect("announce wait");
+            drain.wait();
+            done_tx.send(()).expect("announce idle");
+        });
+
+        entered_rx.recv().expect("drain waiter entered");
+        assert_eq!(done_rx.try_recv(), Err(TryRecvError::Empty));
+        drop(lease);
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("drain unblocks after final lease");
+        waiter.join().expect("drain waiter");
+    }
+
+    #[test]
+    fn lifecycle_transitions_running_to_stopping_to_stopped_once() {
+        let commands = Arc::new(CommandCoordinator::default());
+        let mut lifecycle = ProviderLifecycle {
+            state: LifecycleState::Running,
+            context: None,
+            commands: commands.clone(),
+            operations: Arc::new(OperationTracker::default()),
+        };
+
+        assert_eq!(lifecycle.state(), LifecycleState::Running);
+        lifecycle.begin_operation_drain().wait();
+        assert_eq!(lifecycle.state(), LifecycleState::Stopping);
+
+        lifecycle.close();
+        assert_eq!(lifecycle.state(), LifecycleState::Stopped);
+        assert!(!CommandCallbacks::callback_started(commands.as_ref(), 99));
+
+        lifecycle.close();
+        assert_eq!(lifecycle.state(), LifecycleState::Stopped);
+    }
+}

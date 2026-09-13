@@ -457,6 +457,46 @@ mod tests {
 
 
     #[test]
+    fn duplicate_async_registration_cannot_create_a_second_owner() {
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 18);
+        let command = coordinator.register_async(fake_data(18)).expect("register");
+
+        assert!(matches!(
+            coordinator.register_async(fake_data(18)),
+            Err(AsyncRegistrationError::AlreadyRegistered)
+        ));
+        assert_eq!(
+            CommandCallbacks::callback_finished(
+                &coordinator,
+                18,
+                HResult::from_win32(ERROR_IO_PENDING),
+            ),
+            HResult::from_win32(ERROR_IO_PENDING)
+        );
+        assert!(coordinator.claim_completion(command.request_id()).is_some());
+    }
+
+    #[test]
+    fn pending_result_without_async_registration_is_rejected_and_retired() {
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 19);
+
+        assert_eq!(
+            CommandCallbacks::callback_finished(
+                &coordinator,
+                19,
+                HResult::from_win32(ERROR_IO_PENDING),
+            ),
+            HResult::from_win32(ERROR_INVALID_PARAMETER)
+        );
+        assert!(matches!(
+            coordinator.register_async(fake_data(19)),
+            Err(AsyncRegistrationError::UnknownCommand)
+        ));
+    }
+
+    #[test]
     fn shutdown_waits_for_completion_that_already_owns_the_command() {
         use std::{
             sync::{Arc, mpsc},

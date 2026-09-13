@@ -264,6 +264,23 @@ mod tests {
     }
 
     #[test]
+    fn enumeration_session_ids_have_explicit_start_and_end_ownership() {
+        let enumerations = DirectoryEnumerations::default();
+        let id = GuidValue::from_u128(0x11223344);
+
+        assert!(enumerations.start(id).is_ok());
+        assert!(matches!(
+            enumerations.start(id),
+            Err(EnumerationError::DuplicateEnumeration)
+        ));
+        assert!(enumerations.end(id).is_ok());
+        assert!(matches!(
+            enumerations.end(id),
+            Err(EnumerationError::UnknownEnumeration)
+        ));
+    }
+
+    #[test]
     fn first_get_restarts_even_without_restart_flag() {
         let mut session = EnumerationSession::new();
         session.resume_after = Some(OsString::from("z"));
