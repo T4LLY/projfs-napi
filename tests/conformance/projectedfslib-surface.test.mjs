@@ -18,6 +18,14 @@ const windowsIntegrationUrl = new URL(
   import.meta.url,
 );
 const windowsRunnerUrl = new URL("../windows/run.mjs", import.meta.url);
+const fileBackedExampleUrl = new URL(
+  "../../examples/file-backed/index.ts",
+  import.meta.url,
+);
+const callbackExampleUrl = new URL(
+  "../../examples/callback-provider/index.ts",
+  import.meta.url,
+);
 
 const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
 const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
@@ -370,4 +378,32 @@ test("phase 26 keeps real-Windows integration verification wired to the public A
   assert.doesNotMatch(integration, /src\/native|loadNativeBinding|NativeProviderHandle/);
   assert.match(runner, /native:build:debug/);
   assert.match(runner, /PROJFS_WINDOWS_TEST_ENTRY/);
+});
+
+test("phase 27 examples use only the public provider contract", async () => {
+  const [tasks, fileBackedExample, callbackExample] = await Promise.all([
+    readFile(openSpecTasksUrl, "utf8"),
+    readFile(fileBackedExampleUrl, "utf8"),
+    readFile(callbackExampleUrl, "utf8"),
+  ]);
+
+  assert.match(tasks, /- \[x\] 7\.3 Add a file-backed example/);
+  assert.match(tasks, /- \[x\] 7\.4 Add a callback-backed example/);
+
+  assert.match(fileBackedExample, /new FileBackingStore/);
+  assert.match(fileBackedExample, /sourcePath/);
+  assert.match(fileBackedExample, /createProvider/);
+  assert.match(fileBackedExample, /markDirectoryAsPlaceholder/);
+  assert.doesNotMatch(fileBackedExample, /CallbackBackingStore/);
+
+  assert.match(callbackExample, /new CallbackBackingStore/);
+  assert.match(callbackExample, /getPlaceholder\(path\)/);
+  assert.match(callbackExample, /enumerateDirectory\(path\)/);
+  assert.match(callbackExample, /readFile\(request\)/);
+  assert.match(callbackExample, /createProvider/);
+
+  for (const example of [fileBackedExample, callbackExample]) {
+    assert.match(example, /from "\.\.\/\.\.\/src\/index\.js"/);
+    assert.doesNotMatch(example, /src\/native|loadNativeBinding|NativeProviderHandle|demand-runtime/);
+  }
 });

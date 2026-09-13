@@ -49,6 +49,6 @@
 
 - [x] 7.1 Add Rust unit tests for provider state machines, request ownership, namespace behavior, and notification mapping.
 - [x] 7.2 Add Windows integration tests against real ProjFS for lifecycle, enumeration, hydration, mutation/state behavior, notifications, cancellation, and shutdown.
-- [ ] 7.3 Add a file-backed example that performs hydration without a JavaScript content callback.
-- [ ] 7.4 Add a callback-backed example that implements a dynamic provider entirely through the public TypeScript contract.
+- [x] 7.3 Add a file-backed example that performs hydration without a JavaScript content callback.
+- [x] 7.4 Add a callback-backed example that implements a dynamic provider entirely through the public TypeScript contract.
 - [ ] 7.5 Verify the repository contains no demand-runtime imports, types, or application-specific workspace semantics.
