@@ -13,6 +13,23 @@ mod state;
 #[cfg(windows)]
 mod types;
 
+#[cfg(windows)]
+pub(crate) fn unref_threadsafe_function(
+    env: &::napi::Env,
+    raw: ::napi::sys::napi_threadsafe_function,
+    label: &str,
+) -> ::napi::Result<()> {
+    let status = unsafe { ::napi::sys::napi_unref_threadsafe_function(env.raw(), raw) };
+    if status == ::napi::sys::Status::napi_ok {
+        Ok(())
+    } else {
+        Err(::napi::Error::from_reason(format!(
+            "failed to release {label} event-loop reference: {:?}",
+            ::napi::Status::from(status),
+        )))
+    }
+}
+
 #[napi]
 pub fn native_api_version() -> u32 {
     crate::NATIVE_API_VERSION

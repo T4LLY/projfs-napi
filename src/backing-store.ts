@@ -38,6 +38,8 @@ export interface StartedBackingStore {
   readonly provider: NativeProviderHandle;
   /** Keep private adapter resources alive until Provider.close(). */
   readonly retain: object;
+  /** Release any Node event-loop references after the provider is stopped. */
+  readonly releaseEventLoop?: () => void;
 }
 
 export interface BackingStore {
@@ -115,6 +117,7 @@ export class CallbackBackingStore implements BackingStore {
         options.notificationMappings,
       ),
       retain: native,
+      releaseEventLoop: () => native.releaseEventLoop(),
     };
   }
 }

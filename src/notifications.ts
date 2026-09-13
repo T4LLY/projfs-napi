@@ -67,6 +67,7 @@ export interface NotificationOptions {
 export interface PreparedNotificationRegistration {
   readonly handler: NativeNotificationHandlerHandle;
   readonly mappings: NativeNotificationMapping[];
+  readonly releaseEventLoop: () => void;
 }
 
 const E_FAIL = -2147467259;
@@ -119,7 +120,11 @@ export function prepareNotificationRegistration(
     settleNotification(request, options.handler, () => nativeRef?.deref());
   });
   nativeRef = new WeakRef(native);
-  return { handler: native, mappings };
+  return {
+    handler: native,
+    mappings,
+    releaseEventLoop: () => native.releaseEventLoop(),
+  };
 }
 
 function settleNotification(

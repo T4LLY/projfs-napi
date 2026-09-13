@@ -99,11 +99,17 @@ export interface Provider {
 class ProviderImpl implements Provider {
   #native: NativeProviderHandle | undefined;
   #retained: object | undefined;
+  #releaseEventLoop: (() => void) | undefined;
   #closing: Promise<void> | undefined;
 
-  constructor(native: NativeProviderHandle, retained: object) {
+  constructor(
+    native: NativeProviderHandle,
+    retained: object,
+    releaseEventLoop: () => void,
+  ) {
     this.#native = native;
     this.#retained = retained;
+    this.#releaseEventLoop = releaseEventLoop;
   }
 
   clearNegativePathCache(): number {
@@ -198,7 +204,12 @@ class ProviderImpl implements Provider {
         try {
           native?.close();
         } finally {
-          this.#retained = undefined;
+          try {
+            this.#releaseEventLoop?.();
+          } finally {
+            this.#releaseEventLoop = undefined;
+            this.#retained = undefined;
+          }
         }
       }
     })();
@@ -225,10 +236,20 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
 
   try {
     const started = options.backing[startBackingStore](options.root, startOptions);
-    return new ProviderImpl(started.provider, {
-      backing: started.retain,
-      notificationHandler: notifications?.handler,
-    });
+    return new ProviderImpl(
+      started.provider,
+      {
+        backing: started.retain,
+        notificationHandler: notifications?.handler,
+      },
+      () => {
+        try {
+          started.releaseEventLoop?.();
+        } finally {
+          notifications?.releaseEventLoop();
+        }
+      },
+    );
   } catch (error) {
     throw asProjFsError(error, "failed to start ProjFS provider");
   }

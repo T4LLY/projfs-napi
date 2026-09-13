@@ -81,6 +81,7 @@ export interface NativeNotificationHandlerResponse {
 }
 
 export interface NativeNotificationHandlerHandle {
+  releaseEventLoop(): void;
   resolveNotification(
     requestId: bigint,
     response: NativeNotificationHandlerResponse,
@@ -172,6 +173,7 @@ export interface NativeFileReadRequest {
 }
 
 export interface NativeCallbackBackingHandle {
+  releaseEventLoop(): void;
   resolvePlaceholder(requestId: bigint, value: NativePlaceholderInfo | null): void;
   resolveDirectory(requestId: bigint, entries: NativeNamespaceEntry[]): void;
   resolveFileRead(requestId: bigint, data: Buffer): void;
@@ -222,7 +224,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 9;
+const NATIVE_API_VERSION = 10;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
