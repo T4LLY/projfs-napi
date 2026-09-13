@@ -28,6 +28,12 @@ impl NativeProviderStartOptions {
 }
 
 #[napi(object)]
+pub struct NativeVirtualizationInstanceInfo {
+    pub instance_id: Buffer,
+    pub write_alignment: u32,
+}
+
+#[napi(object)]
 pub struct NativePlaceholderRequest {
     pub request_id: BigInt,
     pub path: OsString,

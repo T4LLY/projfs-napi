@@ -391,6 +391,16 @@ Negative-path caching is paired with a public `Provider.clearNegativePathCache()
 
 The TypeScript loader and Rust addon share one private `NATIVE_API_VERSION` handshake. Any native bridge shape change must advance both constants together. A mismatch is a hard load failure by design, so conformance verification reads both source declarations and fails when they diverge. This keeps the private bridge strict without making it a public package versioning contract.
 
+### 25. Phase 19 virtualization instance information
+
+`Provider.getInstanceInfo()` exposes the running virtualization instance identifier and write alignment without leaking `PRJ_VIRTUALIZATION_INSTANCE_INFO` or a raw Windows GUID structure. The instance identifier is returned as an opaque 16-byte value; callers that need a textual GUID can format it outside the provider lifecycle API without making GUID string formatting part of the native bridge contract.
+
+The operation is valid only while the provider is running. The native provider handle obtains the existing lifetime-safe virtualization context from `ProviderLifecycle` and calls `PrjGetVirtualizationInstanceInfo` through the Windows adapter. No second native context or independently owned instance handle is introduced.
+
+The write alignment is returned exactly as reported by ProjectedFSLib and is the same value used internally by hydration planning for aligned `PrjWriteFileData` calls. The TypeScript boundary validates that the native instance identifier contains exactly 16 bytes and that write alignment is a positive integer before returning the public value.
+
+On-disk state inspection is intentionally not added in this phase. Microsoft documents that `PrjGetOnDiskFileState` may cause callbacks into a running provider and may deadlock depending on provider design. A callback-backed JavaScript provider therefore requires an asynchronous public boundary before that operation is exposed safely.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
@@ -408,6 +418,7 @@ This is a new repository, so there is no in-repository migration. After the stan
 - ProjectedFSLib API reference: https://learn.microsoft.com/en-us/windows/win32/api/_projfs/
 - `PRJ_GET_FILE_DATA_CB`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nc-projectedfslib-prj_get_file_data_cb
 - `PrjWriteFileData`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjwritefiledata
+- `PrjGetVirtualizationInstanceInfo`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjgetvirtualizationinstanceinfo
 - `PrjGetOnDiskFileState`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjgetondiskfilestate
 - `PrjUpdateFileIfNeeded`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjupdatefileifneeded
 - `PrjDeleteFile`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjdeletefile

@@ -15,9 +15,18 @@ export interface ProviderOptions {
   readonly concurrentThreadCount?: number;
 }
 
+export interface VirtualizationInstanceInfo {
+  /** Opaque 16-byte identifier assigned to this ProjFS virtualization instance. */
+  readonly instanceId: Uint8Array;
+  /** Alignment, in bytes, required for file-data writes to this instance. */
+  readonly writeAlignment: number;
+}
+
 export interface Provider {
   /** Purge the ProjFS negative-path cache and return the number of removed entries. */
   clearNegativePathCache(): number;
+  /** Return the identifier and write alignment of the running virtualization instance. */
+  getInstanceInfo(): VirtualizationInstanceInfo;
   close(): Promise<void>;
 }
 
@@ -40,6 +49,28 @@ class ProviderImpl implements Provider {
       return native.clearNegativePathCache();
     } catch (error) {
       throw asProjFsError(error, "failed to clear ProjFS negative-path cache");
+    }
+  }
+
+  getInstanceInfo(): VirtualizationInstanceInfo {
+    const native = this.#native;
+    if (native === undefined) {
+      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
+    }
+    try {
+      const info = native.getInstanceInfo();
+      if (!(info.instanceId instanceof Uint8Array) || info.instanceId.byteLength !== 16) {
+        throw new ProjFsError("invalidData", "native ProjFS instance id must contain 16 bytes");
+      }
+      if (!Number.isInteger(info.writeAlignment) || info.writeAlignment <= 0) {
+        throw new ProjFsError("invalidData", "native ProjFS write alignment must be a positive integer");
+      }
+      return {
+        instanceId: Uint8Array.from(info.instanceId),
+        writeAlignment: info.writeAlignment,
+      };
+    } catch (error) {
+      throw asProjFsError(error, "failed to query ProjFS virtualization instance information");
     }
   }
 

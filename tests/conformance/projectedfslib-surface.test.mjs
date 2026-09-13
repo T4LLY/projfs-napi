@@ -114,6 +114,19 @@ test("phase 17 provider-start and query capabilities are mapped", async () => {
   }
 });
 
+const phase19Mapped = [
+  ["functions", "PrjGetVirtualizationInstanceInfo"],
+];
+
+test("phase 19 virtualization instance information is mapped", async () => {
+  const inventory = await loadInventory();
+  for (const [collection, name] of phase19Mapped) {
+    const entry = inventory[collection].find((candidate) => candidate.name === name);
+    assert.ok(entry, `${name} must remain in the conformance inventory`);
+    assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
+    assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
+  }
+});
 
 test("private TypeScript and Rust native API versions stay synchronized", async () => {
   const [nativeLib, nativeLoader] = await Promise.all([

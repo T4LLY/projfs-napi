@@ -57,7 +57,7 @@
     },
     {
       "name": "PrjGetVirtualizationInstanceInfo",
-      "gap": "Write alignment is consumed internally for hydration, but full instance information is not exposed as a package operation"
+      "mapping": "public Provider.getInstanceInfo through NativeProviderHandle and windows::VirtualizationContextRef::instance_info"
     },
     {
       "name": "PrjMarkDirectoryAsPlaceholder",

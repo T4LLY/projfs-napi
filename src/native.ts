@@ -8,9 +8,15 @@ export interface NativeProviderStartOptions {
   concurrentThreadCount: number;
 }
 
+export interface NativeVirtualizationInstanceInfo {
+  instanceId: Buffer;
+  writeAlignment: number;
+}
+
 export interface NativeProviderHandle {
   close(): void;
   clearNegativePathCache(): number;
+  getInstanceInfo(): NativeVirtualizationInstanceInfo;
 }
 
 export interface NativeEntryMetadata {
@@ -96,7 +102,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 3;
+const NATIVE_API_VERSION = 4;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

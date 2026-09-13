@@ -22,4 +22,4 @@ export type {
   NotificationSelection,
 } from "./notifications.js";
 export { createProvider } from "./provider.js";
-export type { Provider, ProviderOptions } from "./provider.js";
+export type { Provider, ProviderOptions, VirtualizationInstanceInfo } from "./provider.js";

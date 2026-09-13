@@ -7,7 +7,7 @@ use crate::{
     provider::{CommandCoordinator, ProviderLifecycle, ProviderRuntime},
 };
 
-use super::types::NativeProviderStartOptions;
+use super::types::{NativeProviderStartOptions, NativeVirtualizationInstanceInfo};
 
 #[napi(js_name = "NativeProvider")]
 pub struct NativeProviderHandle {
@@ -23,6 +23,26 @@ impl NativeProviderHandle {
             .ok_or_else(|| ::napi::Error::from_reason("ProjFS provider is already closed"))?
             .clear_negative_path_cache()
             .map_err(|error| ::napi::Error::from_reason(error.to_string()))
+    }
+
+    #[napi]
+    pub fn get_instance_info(&self) -> ::napi::Result<NativeVirtualizationInstanceInfo> {
+        let lifecycle = self
+            .lifecycle
+            .as_ref()
+            .ok_or_else(|| ::napi::Error::from_reason("ProjFS provider is already closed"))?;
+        let context = lifecycle
+            .context()
+            .ok_or_else(|| ::napi::Error::from_reason("ProjFS provider is already closed"))?;
+        let info = context
+            .instance_info()
+            .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
+        Ok(NativeVirtualizationInstanceInfo {
+            instance_id: ::napi::bindgen_prelude::Buffer::from(
+                info.instance_id.as_u128().to_be_bytes().to_vec(),
+            ),
+            write_alignment: info.write_alignment,
+        })
     }
 
     #[napi]
