@@ -1,0 +1,94 @@
+import { spawn } from "node:child_process";
+import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const testsDirectory = dirname(fileURLToPath(import.meta.url));
+const projectRoot = resolve(testsDirectory, "../..");
+
+if (process.platform !== "win32") {
+  console.log("ProjFS Windows integration tests require Windows; skipping on this platform.");
+  process.exitCode = 0;
+} else {
+  const workspace = await mkdtemp(join(tmpdir(), "projfs-windows-integration-"));
+  try {
+    await run(npmCommand(), ["run", "native:build:debug"], projectRoot);
+
+    const sourceOutput = join(workspace, "src");
+    const nativeOutput = join(workspace, "native");
+    await mkdir(sourceOutput, { recursive: true });
+    await mkdir(nativeOutput, { recursive: true });
+
+    const tsc = join(projectRoot, "node_modules", "typescript", "bin", "tsc");
+    await run(process.execPath, [
+      tsc,
+      "-p",
+      join(testsDirectory, "tsconfig.json"),
+      "--outDir",
+      sourceOutput,
+    ], projectRoot);
+
+    const nativeBinary = platformNativeBinary();
+    await cp(
+      join(projectRoot, "native", nativeBinary),
+      join(nativeOutput, nativeBinary),
+    );
+
+    const tests = (await readdir(testsDirectory))
+      .filter((name) => name.endsWith(".integration.test.mjs"))
+      .map((name) => join(testsDirectory, name));
+    if (tests.length === 0) {
+      throw new Error("no Windows integration tests were found");
+    }
+
+    const exitCode = await runForExitCode(
+      process.execPath,
+      ["--test", "--test-concurrency=1", ...tests],
+      projectRoot,
+      {
+        ...process.env,
+        PROJFS_WINDOWS_TEST_ENTRY: join(sourceOutput, "index.js"),
+      },
+    );
+    if (exitCode !== 0) {
+      process.exitCode = exitCode;
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+function npmCommand() {
+  return process.platform === "win32" ? "npm.cmd" : "npm";
+}
+
+function platformNativeBinary() {
+  return `projfs_native.win32-${process.arch}-msvc.node`;
+}
+
+async function run(command, args, cwd) {
+  const exitCode = await runForExitCode(command, args, cwd, process.env);
+  if (exitCode !== 0) {
+    throw new Error(`${basename(command)} exited with code ${exitCode}`);
+  }
+}
+
+function runForExitCode(command, args, cwd, env) {
+  return new Promise((resolveExit, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      stdio: "inherit",
+      windowsHide: true,
+    });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (signal !== null) {
+        reject(new Error(`${basename(command)} terminated by ${signal}`));
+        return;
+      }
+      resolveExit(code ?? 1);
+    });
+  });
+}
