@@ -4,6 +4,8 @@ use crate::namespace::{NamespaceEntry, PlaceholderInfo};
 
 mod file;
 
+pub(crate) use file::{NativeFileBacking, NativeFileBackingBuildError, NativeFileEntry};
+
 pub(crate) type BackingResult<T> = Result<T, BackingError>;
 
 /// Provider-core contract implemented by every namespace/content source.

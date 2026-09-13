@@ -331,6 +331,20 @@ Pre-delete, pre-rename, pre-hardlink, and pre-convert notifications retain their
 
 Notification callbacks enter the same command-entry/exit hooks as required provider callbacks. Consequently cancellation and shutdown cannot bypass Phase 5 ownership merely because an operation arrived through `PRJ_NOTIFICATION_CB`. This phase does not claim asynchronous notification-mask completion: a later callback-backed adapter may pend notifications using the existing command coordinator, but a mask returned after `ERROR_IO_PENDING` requires `PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS` and remains part of the phase that wires asynchronous host callbacks to completion.
 
+### 18. Phase 11 core-facing backing abstraction
+
+`native/src/backing/mod.rs` defines the N-API-independent `BackingSource` seam used by provider core. Placeholder lookup, directory enumeration, and ranged file reads receive owned request values. A backing implementation either returns an inline `BackingDispatch::Complete` result or retains the supplied one-shot `BackingCompletion` and returns `Pending`. Provider command ownership, cancellation, ProjectedFSLib buffers, and N-API promises remain outside this contract.
+
+### 19. Phase 12 native local-file backing
+
+`native/src/backing/file.rs` implements the static native backing path as an explicit projected-path index. The index maps a projected relative path to its placeholder metadata and, for an ordinary file, an independent local source path. It deliberately does not require the source directory tree to mirror the projected namespace; content-addressed stores and other blob layouts can therefore use the optimized native path without introducing application-specific concepts.
+
+The index is validated before it can be used. Projected parents must exist before descendants after depth ordering, parents must be ordinary directories rather than files or directory symlinks, and duplicate sibling names are detected with `PrjFileNameCompare` semantics rather than Rust string equality. Ordinary files require an existing regular local source whose size matches the projected file size. Directories and symbolic links are namespace-only entries and cannot carry a local content source.
+
+Namespace lookup also uses ProjectedFSLib name comparison component-by-component so a Windows case-insensitive lookup does not depend on the spelling used when the static index was created. Directory enumeration is produced from that projected index; it does not enumerate the directory containing a local source file. Placeholder version data and extended symlink information are preserved from the configured projected entry.
+
+Ranged content reads remain entirely in Rust. `NativeFileBacking` opens the configured source and uses the Windows `FileExt::seek_read` positional read API until the complete requested range has been filled. A short read is not treated as success because Rust/Windows permits positional reads to return fewer bytes than requested. The backing source size is checked again for each non-empty read; deletion, replacement with a non-file, or size drift fails closed rather than serving bytes inconsistent with the projected metadata. The backing implementation returns owned bytes through `BackingSource`; ProjFS alignment and aligned-buffer ownership continue to belong to the hydration layer.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

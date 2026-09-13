@@ -46,6 +46,26 @@ The package SHALL support both a native file-backed mode for projected content t
 - **WHEN** a consumer supplies dynamic provider callbacks
 - **THEN** the package SHALL route the relevant provider operation through the callback contract and return its result to ProjFS using the corresponding provider semantics
 
+#### Scenario: File-backed namespace does not mirror source storage
+
+- **WHEN** a projected file path is mapped to a local source file located elsewhere on disk
+- **THEN** the native file-backed implementation SHALL use the explicit mapping and SHALL NOT require the source directory layout to mirror the projected namespace
+
+#### Scenario: File-backed lookup uses ProjFS name semantics
+
+- **WHEN** a projected path is requested with casing that differs from the configured static index
+- **THEN** native file-backed lookup SHALL resolve path components using ProjectedFSLib file-name comparison semantics rather than Rust string equality
+
+#### Scenario: Local source does not match projected metadata
+
+- **WHEN** an ordinary projected file has no readable regular-file source, its configured source size differs from the projected size, or its source size changes before a ranged read
+- **THEN** the native file-backed implementation SHALL fail closed and SHALL NOT return partial or metadata-inconsistent content
+
+#### Scenario: Local source returns a short positional read
+
+- **WHEN** a local ranged read returns fewer bytes than requested without an I/O error
+- **THEN** the native file-backed implementation SHALL continue positional reads until the requested range is complete or SHALL fail if the source reaches EOF before that range is filled
+
 ### Requirement: File-data hydration obeys ProjFS range and alignment rules
 
 The native provider core MUST preserve the requested file range while satisfying the virtualization instance write-alignment requirements for `PrjWriteFileData`, MUST use the callback's `DataStreamId`, and MUST keep ProjectedFSLib aligned-buffer ownership outside the public or backing-store contracts.
