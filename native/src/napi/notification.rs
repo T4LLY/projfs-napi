@@ -3,12 +3,12 @@ use std::{
     ffi::OsString,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
 use ::napi::{
-    Status,
+    Env, Status,
     bindgen_prelude::BigInt,
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
 };
@@ -22,6 +22,8 @@ use crate::{
     },
     windows::{E_FAIL, ERROR_INVALID_PARAMETER, ERROR_OPERATION_ABORTED, HResult},
 };
+
+use super::unref_threadsafe_function;
 
 type NotificationCallback =
     ThreadsafeFunction<NativeNotificationRequest, (), NativeNotificationRequest, Status, false>;
@@ -222,6 +224,11 @@ impl NativeNotificationHandlerHandle {
     }
 
     #[napi]
+    pub fn release_event_loop(&self, env: &Env) -> ::napi::Result<()> {
+        self.inner.release_event_loop(env)
+    }
+
+    #[napi]
     pub fn resolve_notification(
         &self,
         request_id: BigInt,
@@ -253,6 +260,7 @@ impl NativeNotificationHandlerHandle {
 
 struct NapiNotificationHandler {
     next_request_id: AtomicU64,
+    event_loop_released: AtomicBool,
     callback: Arc<NotificationCallback>,
     pending: Mutex<HashMap<u64, NotificationCompletion>>,
 }
@@ -261,9 +269,17 @@ impl NapiNotificationHandler {
     fn new(callback: Arc<NotificationCallback>) -> Self {
         Self {
             next_request_id: AtomicU64::new(1),
+            event_loop_released: AtomicBool::new(false),
             callback,
             pending: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn release_event_loop(&self, env: &Env) -> ::napi::Result<()> {
+        if self.event_loop_released.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        unref_threadsafe_function(env, self.callback.raw(), "notification callback")
     }
 
     fn allocate_request_id(&self) -> Option<u64> {

@@ -2,12 +2,12 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
 use ::napi::{
-    Status,
+    Env, Status,
     bindgen_prelude::{BigInt, Buffer},
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
 };
@@ -26,6 +26,7 @@ use super::{
         NativeNotificationHandlerHandle, NativeNotificationMapping, notification_registration,
     },
     provider::{start_provider, NativeProviderHandle},
+    unref_threadsafe_function,
     types::{
         file_data_from_buffer, NativeBackingError, NativeDirectoryEnumerationRequest,
         NativeFileReadRequest, NativeNamespaceEntry, NativePlaceholderInfo,
@@ -75,6 +76,11 @@ impl NativeCallbackBackingHandle {
                 read_file,
             )),
         }
+    }
+
+    #[napi]
+    pub fn release_event_loop(&self, env: &Env) -> ::napi::Result<()> {
+        self.inner.release_event_loop(env)
     }
 
     #[napi]
@@ -131,6 +137,7 @@ struct PendingFileRead {
 
 struct CallbackBacking {
     next_request_id: AtomicU64,
+    event_loop_released: AtomicBool,
     get_placeholder: Arc<PlaceholderCallback>,
     enumerate_directory: Arc<EnumerationCallback>,
     read_file: Arc<FileReadCallback>,
@@ -147,6 +154,7 @@ impl CallbackBacking {
     ) -> Self {
         Self {
             next_request_id: AtomicU64::new(1),
+            event_loop_released: AtomicBool::new(false),
             get_placeholder,
             enumerate_directory,
             read_file,
@@ -154,6 +162,25 @@ impl CallbackBacking {
             pending_directories: Mutex::new(HashMap::new()),
             pending_file_reads: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn release_event_loop(&self, env: &Env) -> ::napi::Result<()> {
+        if self.event_loop_released.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+
+        let callbacks = [
+            (self.get_placeholder.raw(), "placeholder callback"),
+            (self.enumerate_directory.raw(), "enumeration callback"),
+            (self.read_file.raw(), "file-read callback"),
+        ];
+        let mut first_error = None;
+        for (raw, label) in callbacks {
+            if let Err(error) = unref_threadsafe_function(env, raw, label) {
+                first_error.get_or_insert(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 
     fn allocate_request_id(&self) -> Result<u64, BackingError> {
