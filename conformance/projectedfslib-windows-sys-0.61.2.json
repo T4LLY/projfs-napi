@@ -133,7 +133,7 @@
     },
     {
       "id": "placeholder-variable-data",
-      "gap": "PRJ_PLACEHOLDER_INFO EA, custom security descriptor, and alternate-stream variable-data regions are still zeroed and have no package model"
+      "mapping": "public Entry extendedAttributes/securityDescriptor/alternateDataStreams are validated as domain values and packed by native/src/windows/placeholder.rs into PRJ_PLACEHOLDER_INFO variable-data regions for placeholder creation and cached update"
     },
     {
       "id": "extended-info-symlink",

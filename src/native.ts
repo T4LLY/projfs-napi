@@ -40,7 +40,6 @@ export interface NativeCachedItemMutationResult {
   blockers?: NativeMutationBlockers;
 }
 
-
 export type NativeNotificationKind =
   | "FileOpened"
   | "NewFileCreated"
@@ -114,10 +113,25 @@ export interface NativeEntryMetadata {
   fileAttributes: number;
 }
 
+export interface NativeExtendedAttribute {
+  name: string;
+  value: Buffer;
+  required: boolean;
+}
+
+export interface NativeAlternateDataStream {
+  name: string;
+  size: bigint;
+  allocationSize: bigint;
+}
+
 export interface NativePlaceholderInfo {
   metadata: NativeEntryMetadata;
   providerId: Buffer;
   contentId: Buffer;
+  extendedAttributes?: NativeExtendedAttribute[];
+  securityDescriptor?: Buffer;
+  alternateDataStreams?: NativeAlternateDataStream[];
   symlinkTarget?: string;
 }
 
@@ -208,7 +222,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 8;
+const NATIVE_API_VERSION = 9;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

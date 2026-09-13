@@ -1,10 +1,14 @@
 mod error;
+mod placeholder;
 mod projfs;
 
 pub(crate) use error::{
     E_FAIL, HResult, ProjectedFsError, Result, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
     ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING,
     ERROR_OPERATION_ABORTED, ERROR_PATH_NOT_FOUND, S_OK,
+};
+pub(crate) use placeholder::{
+    PlaceholderAlternateDataStream, PlaceholderAuxiliaryData, PlaceholderExtendedAttribute,
 };
 pub(crate) use projfs::{
     AlignedBuffer, CachedItemMutationResult, CallbackData, CommandCallbacks,

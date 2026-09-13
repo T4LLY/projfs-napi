@@ -1,6 +1,8 @@
 use std::ffi::OsStr;
 
-use crate::windows::{PlaceholderVersion, ProjectedFsError, VirtualizationContextRef};
+use crate::windows::{
+    PlaceholderAuxiliaryData, PlaceholderVersion, ProjectedFsError, VirtualizationContextRef,
+};
 
 use super::entry::{EntryExtendedInfo, EntryMetadata};
 
@@ -8,14 +10,16 @@ use super::entry::{EntryExtendedInfo, EntryMetadata};
 pub(crate) struct PlaceholderInfo {
     metadata: EntryMetadata,
     version: PlaceholderVersion,
+    auxiliary_data: PlaceholderAuxiliaryData,
     extended_info: Option<EntryExtendedInfo>,
 }
 
 impl PlaceholderInfo {
-    pub(crate) const fn new(metadata: EntryMetadata, version: PlaceholderVersion) -> Self {
+    pub(crate) fn new(metadata: EntryMetadata, version: PlaceholderVersion) -> Self {
         Self {
             metadata,
             version,
+            auxiliary_data: PlaceholderAuxiliaryData::default(),
             extended_info: None,
         }
     }
@@ -28,8 +32,14 @@ impl PlaceholderInfo {
         Ok(Self {
             metadata,
             version,
+            auxiliary_data: PlaceholderAuxiliaryData::default(),
             extended_info: Some(EntryExtendedInfo::symlink(target)?),
         })
+    }
+
+    pub(crate) fn with_auxiliary_data(mut self, auxiliary_data: PlaceholderAuxiliaryData) -> Self {
+        self.auxiliary_data = auxiliary_data;
+        self
     }
 
     pub(crate) fn write(
@@ -41,6 +51,7 @@ impl PlaceholderInfo {
             destination_path,
             self.metadata.to_file_basic_info(),
             &self.version,
+            &self.auxiliary_data,
             self.extended_info
                 .as_ref()
                 .map(EntryExtendedInfo::symlink_target),
@@ -53,6 +64,10 @@ impl PlaceholderInfo {
 
     pub(crate) fn version(&self) -> &PlaceholderVersion {
         &self.version
+    }
+
+    pub(crate) fn auxiliary_data(&self) -> &PlaceholderAuxiliaryData {
+        &self.auxiliary_data
     }
 
     pub(crate) fn extended_info(&self) -> Option<&EntryExtendedInfo> {

@@ -7,10 +7,12 @@ export type {
 export { FileBackingStore } from "./file-backing-store.js";
 export type { FileBackingEntry } from "./file-backing-store.js";
 export type {
+  AlternateDataStream,
   DirectoryEntry,
   Entry,
   EntryKind,
   EntryMetadata,
+  ExtendedAttribute,
   PlaceholderVersion,
 } from "./entry.js";
 export { ProjFsError } from "./errors.js";

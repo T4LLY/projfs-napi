@@ -10,7 +10,10 @@ use crate::{
         StateMutationResult, UpdatePolicy,
     },
     provider::ProviderStartOptions,
-    windows::PlaceholderVersion,
+    windows::{
+        PlaceholderAlternateDataStream, PlaceholderAuxiliaryData, PlaceholderExtendedAttribute,
+        PlaceholderVersion,
+    },
 };
 
 #[napi(object)]
@@ -147,10 +150,27 @@ pub struct NativeEntryMetadata {
 }
 
 #[napi(object)]
+pub struct NativeExtendedAttribute {
+    pub name: String,
+    pub value: Buffer,
+    pub required: bool,
+}
+
+#[napi(object)]
+pub struct NativeAlternateDataStream {
+    pub name: OsString,
+    pub size: BigInt,
+    pub allocation_size: BigInt,
+}
+
+#[napi(object)]
 pub struct NativePlaceholderInfo {
     pub metadata: NativeEntryMetadata,
     pub provider_id: Buffer,
     pub content_id: Buffer,
+    pub extended_attributes: Option<Vec<NativeExtendedAttribute>>,
+    pub security_descriptor: Option<Buffer>,
+    pub alternate_data_streams: Option<Vec<NativeAlternateDataStream>>,
     pub symlink_target: Option<OsString>,
 }
 
@@ -211,12 +231,48 @@ impl NativePlaceholderInfo {
             exact_version_id(self.provider_id, "providerId")?,
             exact_version_id(self.content_id, "contentId")?,
         );
+        let extended_attributes = self
+            .extended_attributes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|attribute| {
+                PlaceholderExtendedAttribute::new(
+                    attribute.name,
+                    attribute.value.to_vec(),
+                    attribute.required,
+                )
+                .map_err(|error| invalid_data(format!("invalid extended attribute: {error:?}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let alternate_data_streams = self
+            .alternate_data_streams
+            .unwrap_or_default()
+            .into_iter()
+            .map(|stream| {
+                let size = bigint_u64(&stream.size, "alternateDataStreams.size")?;
+                let allocation_size = bigint_u64(
+                    &stream.allocation_size,
+                    "alternateDataStreams.allocationSize",
+                )?;
+                PlaceholderAlternateDataStream::new(stream.name, size, allocation_size)
+                    .map_err(|error| {
+                        invalid_data(format!("invalid alternate data stream: {error:?}"))
+                    })
+            })
+            .collect::<Result<Vec<_>, BackingError>>()?;
+        let auxiliary_data = PlaceholderAuxiliaryData::new(
+            extended_attributes,
+            self.security_descriptor.map(|value| value.to_vec()),
+            alternate_data_streams,
+        )
+        .map_err(|error| invalid_data(format!("invalid placeholder variable data: {error:?}")))?;
 
-        match self.symlink_target {
+        let placeholder = match self.symlink_target {
             Some(target) => PlaceholderInfo::symlink(metadata, version, target)
-                .map_err(|error| invalid_data(format!("invalid symlink target: {error:?}"))),
-            None => Ok(PlaceholderInfo::new(metadata, version)),
-        }
+                .map_err(|error| invalid_data(format!("invalid symlink target: {error:?}")))?,
+            None => PlaceholderInfo::new(metadata, version),
+        };
+        Ok(placeholder.with_auxiliary_data(auxiliary_data))
     }
 }
 
@@ -314,6 +370,9 @@ mod tests {
             metadata: metadata(false, 1),
             provider_id: Buffer::from(vec![1; 127]),
             content_id: Buffer::from(vec![2; 128]),
+            extended_attributes: None,
+            security_descriptor: None,
+            alternate_data_streams: None,
             symlink_target: None,
         }
         .into_core();

@@ -444,6 +444,16 @@ The public handler receives domain-neutral paths, operation kind, directory/dele
 
 Closing the notification gaps does not complete task 6. The pinned `PRJ_PLACEHOLDER_INFO` structure also contains EA, custom security-descriptor, and alternate-stream variable-data regions. Those regions are still zeroed, so Phase 23 adds them to the conformance inventory as an explicit remaining gap instead of allowing a notification-only change to produce a false full-surface claim.
 
+### 30. Phase 24 placeholder variable data and full-surface conformance
+
+`Entry` models the remaining `PRJ_PLACEHOLDER_INFO` variable data as package-domain values rather than exposing native record bytes. Extended attributes are `{ name, value, required }`, custom security is a serialized self-relative descriptor, and alternate data streams are `{ name, size, allocationSize }` with an unqualified public stream name. The TypeScript boundary performs cheap deterministic validation and copies byte-backed values; the N-API boundary repeats native-critical validation before those values enter provider core.
+
+`native/src/windows/placeholder.rs` owns all variable-layout encoding. This keeps `native/src/windows/projfs.rs` focused on ProjectedFSLib calls instead of accumulating FILE_FULL_EA_INFORMATION, security-descriptor, and FILE_STREAM_INFORMATION packing responsibilities. The buffer begins variable regions at `PRJ_PLACEHOLDER_INFO::VariableData`, uses structure-relative offsets, longword alignment for non-final EA records, and 8-byte alignment for non-final stream records. The fixed structure, variable bytes, and every pointer passed to ProjectedFSLib share one native owner whose lifetime encloses the call.
+
+The same owned placeholder buffer is used by `PrjWritePlaceholderInfo`, `PrjWritePlaceholderInfo2`, and `PrjUpdateFileIfNeeded`. Symlink `PRJ_EXTENDED_INFO` remains independent because the pinned update API has no extended-information argument; variable placeholder data is not silently discarded during cached updates. The private native bridge version is 9.
+
+With the placeholder-variable-data family mapped, the pinned `windows-sys` ProjectedFileSystem inventory contains no explicit support gaps. Conformance therefore changes from merely requiring every item to be either mapped or declared as a gap to additionally failing while any gap remains. This completes tasks 6.2 through 6.4 without claiming the real-Windows verification and example work in task 7.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
