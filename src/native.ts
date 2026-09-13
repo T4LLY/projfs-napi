@@ -2,8 +2,15 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export interface NativeProviderStartOptions {
+  useNegativePathCache: boolean;
+  poolThreadCount: number;
+  concurrentThreadCount: number;
+}
+
 export interface NativeProviderHandle {
   close(): void;
+  clearNegativePathCache(): number;
 }
 
 export interface NativeEntryMetadata {
@@ -64,7 +71,7 @@ export interface NativeCallbackBackingHandle {
   resolveDirectory(requestId: bigint, entries: NativeNamespaceEntry[]): void;
   resolveFileRead(requestId: bigint, data: Buffer): void;
   reject(requestId: bigint, error: NativeBackingError): void;
-  startProvider(root: string): NativeProviderHandle;
+  startProvider(root: string, options: NativeProviderStartOptions): NativeProviderHandle;
 }
 
 export interface NativeFileBackingEntry {
@@ -74,7 +81,7 @@ export interface NativeFileBackingEntry {
 }
 
 export interface NativeFileBackingHandle {
-  startProvider(root: string): NativeProviderHandle;
+  startProvider(root: string, options: NativeProviderStartOptions): NativeProviderHandle;
 }
 
 interface NativeBinding {
@@ -89,7 +96,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 2;
+const NATIVE_API_VERSION = 3;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

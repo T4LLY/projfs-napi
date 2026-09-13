@@ -123,3 +123,41 @@ The public API SHALL represent file/directory identity, file size, all four Proj
 
 - **WHEN** ProjectedFSLib rejects the configured root
 - **THEN** `createProvider(options)` SHALL reject with `ProjFsError` and SHALL NOT return a provider handle
+
+### Requirement: Provider start controls preserve ProjectedFSLib semantics
+
+`ProviderOptions` SHALL expose negative-path-cache enablement and ProjectedFSLib pool/concurrency thread counts without inventing package-specific scheduling defaults. Omitted thread-count options SHALL preserve the SDK zero/default behavior.
+
+#### Scenario: Consumer leaves worker counts unspecified
+
+- **WHEN** `poolThreadCount` or `concurrentThreadCount` is omitted
+- **THEN** the package SHALL pass the ProjectedFSLib default value rather than substituting a package-selected worker count
+
+#### Scenario: Consumer selects explicit worker counts
+
+- **WHEN** a consumer supplies unsigned 32-bit `poolThreadCount` or `concurrentThreadCount` values
+- **THEN** those values SHALL be forwarded to `PRJ_STARTVIRTUALIZING_OPTIONS` unchanged
+
+#### Scenario: Consumer supplies an invalid worker count
+
+- **WHEN** either worker-count option is negative, fractional, or outside the unsigned 32-bit range
+- **THEN** `createProvider(options)` SHALL reject it before invoking the native provider start boundary
+
+### Requirement: Negative-path cache has an explicit invalidation operation
+
+The public `Provider` SHALL expose negative-path-cache invalidation whenever provider startup can enable `PRJ_FLAG_USE_NEGATIVE_PATH_CACHE`.
+
+#### Scenario: Negative-path cache is enabled
+
+- **WHEN** `ProviderOptions.negativePathCache` is `true`
+- **THEN** provider startup SHALL request `PRJ_FLAG_USE_NEGATIVE_PATH_CACHE`
+
+#### Scenario: Consumer invalidates cached misses
+
+- **WHEN** a running consumer calls `Provider.clearNegativePathCache()`
+- **THEN** the package SHALL call `PrjClearNegativePathCache` for that provider instance and return the number of cleared entries
+
+#### Scenario: Consumer clears after close
+
+- **WHEN** `Provider.clearNegativePathCache()` is called after provider shutdown has begun
+- **THEN** the operation SHALL fail rather than using a released virtualization context

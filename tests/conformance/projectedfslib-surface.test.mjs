@@ -91,3 +91,22 @@ test("every inventoried capability is explicitly mapped or recorded as a gap", a
   assertExplicitCoverage(inventory.callbacks, "callback");
   assertExplicitCoverage(inventory.capabilityFamilies, "capability family");
 });
+
+const phase17Mapped = [
+  ["functions", "PrjClearNegativePathCache"],
+  ["functions", "PrjStartVirtualizing"],
+  ["callbacks", "PRJ_QUERY_FILE_NAME_CB"],
+  ["capabilityFamilies", "start-virtualizing-flags"],
+  ["capabilityFamilies", "start-virtualizing-thread-counts"],
+];
+
+test("phase 17 provider-start and query capabilities are mapped", async () => {
+  const inventory = await loadInventory();
+  for (const [collection, name] of phase17Mapped) {
+    const key = collection === "capabilityFamilies" ? "id" : "name";
+    const entry = inventory[collection].find((candidate) => candidate[key] === name);
+    assert.ok(entry, `${name} must remain in the conformance inventory`);
+    assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
+    assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
+  }
+});

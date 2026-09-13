@@ -1,4 +1,4 @@
-import type { BackingStore, StartedBackingStore } from "./backing-store.js";
+import type { BackingStartOptions, BackingStore, StartedBackingStore } from "./backing-store.js";
 import { startBackingStore } from "./backing-store.js";
 import type { Entry } from "./entry.js";
 import { toNativePlaceholder } from "./entry.js";
@@ -29,7 +29,7 @@ export class FileBackingStore implements BackingStore {
     }));
   }
 
-  [startBackingStore](root: string): StartedBackingStore {
+  [startBackingStore](root: string, options: BackingStartOptions): StartedBackingStore {
     const binding = loadNativeBinding();
     const native = new binding.NativeFileBacking(
       this.#entries.map((entry) => ({
@@ -38,6 +38,6 @@ export class FileBackingStore implements BackingStore {
         sourcePath: entry.sourcePath,
       })),
     );
-    return { provider: native.startProvider(root), retain: native };
+    return { provider: native.startProvider(root, options), retain: native };
   }
 }

@@ -278,3 +278,22 @@ When a callback-backed directory enumeration operation is deferred, the provider
 
 - **WHEN** directory enumeration data becomes available after `PRJ_GET_DIRECTORY_ENUMERATION_CB` returned `ERROR_IO_PENDING`
 - **THEN** the provider SHALL fill the retained enumeration buffer and call `PrjCompleteCommand` with command type `PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION` and that same buffer handle
+
+### Requirement: Path-existence queries use the common backing contract
+
+The native provider SHALL implement `PRJ_QUERY_FILE_NAME_CB` without creating a second public backing-store namespace contract. It SHALL determine existence through the same placeholder lookup semantics used by the configured backing source and SHALL support immediate and deferred backing results.
+
+#### Scenario: Queried path exists
+
+- **WHEN** ProjectedFSLib invokes `PRJ_QUERY_FILE_NAME_CB` and the backing source resolves the path to an entry
+- **THEN** the provider SHALL return success without materializing or writing a placeholder
+
+#### Scenario: Queried path does not exist
+
+- **WHEN** the backing source reports no entry for the queried path
+- **THEN** the provider SHALL return `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`
+
+#### Scenario: Queried path resolves asynchronously
+
+- **WHEN** callback-backed placeholder lookup remains pending after `PRJ_QUERY_FILE_NAME_CB` returns
+- **THEN** the provider SHALL return `ERROR_IO_PENDING` and later complete that command exactly once through the existing command coordinator

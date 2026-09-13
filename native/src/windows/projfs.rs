@@ -36,7 +36,8 @@ use windows_sys::{
         PRJ_NOTIFICATION_FILE_RENAMED, PRJ_NOTIFICATION_HARDLINK_CREATED,
         PRJ_NOTIFICATION_MAPPING, PRJ_NOTIFICATION_NEW_FILE_CREATED,
         PRJ_NOTIFICATION_PARAMETERS, PRJ_NOTIFICATION_PRE_DELETE, PRJ_NOTIFICATION_PRE_RENAME,
-        PRJ_NOTIFICATION_PRE_SET_HARDLINK, PRJ_NOTIFY_FILE_HANDLE_CLOSED_FILE_DELETED,
+        PRJ_NOTIFICATION_PRE_SET_HARDLINK, PRJ_FLAG_NONE, PRJ_FLAG_USE_NEGATIVE_PATH_CACHE,
+        PRJ_NOTIFY_FILE_HANDLE_CLOSED_FILE_DELETED,
         PRJ_NOTIFY_FILE_HANDLE_CLOSED_FILE_MODIFIED, PRJ_NOTIFY_FILE_HANDLE_CLOSED_NO_MODIFICATION,
         PRJ_NOTIFY_FILE_OPENED, PRJ_NOTIFY_FILE_OVERWRITTEN, PRJ_NOTIFY_FILE_PRE_CONVERT_TO_FULL,
         PRJ_NOTIFY_FILE_RENAMED, PRJ_NOTIFY_HARDLINK_CREATED, PRJ_NOTIFY_NEW_FILE_CREATED,
@@ -674,6 +675,33 @@ fn build_symlink_extended_info(target: &WideInput) -> PRJ_EXTENDED_INFO {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct StartVirtualizingOptions {
+    use_negative_path_cache: bool,
+    pool_thread_count: u32,
+    concurrent_thread_count: u32,
+}
+
+impl StartVirtualizingOptions {
+    pub(crate) const fn new(
+        use_negative_path_cache: bool,
+        pool_thread_count: u32,
+        concurrent_thread_count: u32,
+    ) -> Self {
+        Self {
+            use_negative_path_cache,
+            pool_thread_count,
+            concurrent_thread_count,
+        }
+    }
+
+    const fn is_default(self) -> bool {
+        !self.use_negative_path_cache
+            && self.pool_thread_count == 0
+            && self.concurrent_thread_count == 0
+    }
+}
+
 pub(crate) trait RequiredCallbacks: Send + Sync + 'static {
     fn start_directory_enumeration(
         &self,
@@ -698,6 +726,8 @@ pub(crate) trait RequiredCallbacks: Send + Sync + 'static {
     fn get_placeholder_info(&self, data: CallbackData<'_>) -> HResult;
 
     fn get_file_data(&self, data: CallbackData<'_>, byte_offset: u64, length: u32) -> HResult;
+
+    fn query_file_name(&self, data: CallbackData<'_>) -> HResult;
 }
 
 pub(crate) trait CommandCallbacks: Send + Sync + 'static {
@@ -988,6 +1018,7 @@ pub(crate) fn start_virtualizing(
     root_path: &Path,
     callbacks: Arc<dyn RequiredCallbacks>,
     commands: Arc<dyn CommandCallbacks>,
+    options: StartVirtualizingOptions,
     notifications: Option<NativeNotificationOptions>,
 ) -> Result<VirtualizationContext> {
     let root = WideInput::from_path(root_path, "root_path")?;
@@ -1007,7 +1038,7 @@ pub(crate) fn start_virtualizing(
         GetDirectoryEnumerationCallback: Some(get_directory_enumeration_callback),
         GetPlaceholderInfoCallback: Some(get_placeholder_info_callback),
         GetFileDataCallback: Some(get_file_data_callback),
-        QueryFileNameCallback: None,
+        QueryFileNameCallback: Some(query_file_name_callback),
         NotificationCallback: if callback_instance.notifications.is_some() {
             Some(notification_callback)
         } else {
@@ -1035,13 +1066,20 @@ pub(crate) fn start_virtualizing(
         }
     })?;
     let mut start_options = PRJ_STARTVIRTUALIZING_OPTIONS::default();
+    start_options.Flags = if options.use_negative_path_cache {
+        PRJ_FLAG_USE_NEGATIVE_PATH_CACHE
+    } else {
+        PRJ_FLAG_NONE
+    };
+    start_options.PoolThreadCount = options.pool_thread_count;
+    start_options.ConcurrentThreadCount = options.concurrent_thread_count;
     start_options.NotificationMappings = if raw_notification_mappings.is_empty() {
         null_mut()
     } else {
         raw_notification_mappings.as_mut_ptr()
     };
     start_options.NotificationMappingsCount = notification_mapping_count;
-    let start_options_ptr = if raw_notification_mappings.is_empty() {
+    let start_options_ptr = if options.is_default() && raw_notification_mappings.is_empty() {
         null()
     } else {
         &start_options
@@ -1211,6 +1249,12 @@ unsafe extern "system" fn get_file_data_callback(
 ) -> i32 {
     invoke_required_callback(data, |instance, data| {
         instance.callbacks.get_file_data(data, byte_offset, length)
+    })
+}
+
+unsafe extern "system" fn query_file_name_callback(data: *const PRJ_CALLBACK_DATA) -> i32 {
+    invoke_required_callback(data, |instance, data| {
+        instance.callbacks.query_file_name(data)
     })
 }
 

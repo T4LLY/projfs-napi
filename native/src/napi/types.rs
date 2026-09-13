@@ -5,9 +5,27 @@ use napi_derive::napi;
 
 use crate::{
     backing::{BackingError, BackingErrorKind, FileData},
+    provider::ProviderStartOptions,
     namespace::{EntryMetadata, EntryKind, NamespaceEntry, PlaceholderInfo},
     windows::PlaceholderVersion,
 };
+
+#[napi(object)]
+pub struct NativeProviderStartOptions {
+    pub use_negative_path_cache: bool,
+    pub pool_thread_count: u32,
+    pub concurrent_thread_count: u32,
+}
+
+impl NativeProviderStartOptions {
+    pub(crate) const fn into_core(self) -> ProviderStartOptions {
+        ProviderStartOptions::new(
+            self.use_negative_path_cache,
+            self.pool_thread_count,
+            self.concurrent_thread_count,
+        )
+    }
+}
 
 #[napi(object)]
 pub struct NativePlaceholderRequest {

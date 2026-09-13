@@ -4,7 +4,7 @@ mod requests;
 mod runtime;
 
 pub(crate) use cancellation::CancellationToken;
-pub(crate) use lifecycle::{LifecycleState, ProviderLifecycle};
+pub(crate) use lifecycle::{LifecycleState, ProviderLifecycle, ProviderStartOptions};
 pub(crate) use requests::{
     AsyncCommand, AsyncRegistrationError, CommandCoordinator, RequestId,
 };

@@ -379,6 +379,14 @@ Every inventoried item is required to carry exactly one of two states: an implem
 
 The conformance test also binds the inventory to the exact `windows-sys = =0.61.2` Cargo dependency. Changing that dependency without reviewing the inventory fails verification. This does not claim that Phase 16 closes the listed gaps; Phases under tasks 6.2-6.4 must convert each gap to a tested package mapping before full-support conformance is complete.
 
+### 23. Phase 17 query callback and provider start controls
+
+`PRJ_QUERY_FILE_NAME_CB` is always registered by the native provider. It maps existence checks onto the existing `BackingSource::get_placeholder` operation instead of adding a second, potentially divergent existence API. Immediate backing results return inline; deferred callback-backed results use the existing command coordinator and `PrjCompleteCommand`, so cancellation and shutdown ownership remain identical to placeholder lookup. The query path does not write placeholder metadata.
+
+`ProviderOptions` exposes the ProjectedFSLib start controls that change provider execution semantics: `negativePathCache`, `poolThreadCount`, and `concurrentThreadCount`. Omitted thread counts map to zero, preserving ProjectedFSLib defaults; Windows uses the logical-processor count for zero `ConcurrentThreadCount` and twice that concurrency for zero `PoolThreadCount`. The native options pointer remains null when all start controls and notification mappings are absent, preserving the SDK default path.
+
+Negative-path caching is paired with a public `Provider.clearNegativePathCache()` operation. Enabling `PRJ_FLAG_USE_NEGATIVE_PATH_CACHE` without exposing `PrjClearNegativePathCache` would leave dynamic backing stores unable to invalidate prior not-found results, so the two capabilities are intentionally delivered together. The cache-clear call remains provider-instance scoped and fails after close rather than retaining a dead virtualization context.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

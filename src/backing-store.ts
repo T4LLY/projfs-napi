@@ -23,6 +23,13 @@ export interface CallbackBackingStoreCallbacks {
 
 export const startBackingStore: unique symbol = Symbol("projfs.startBackingStore");
 
+
+export interface BackingStartOptions {
+  readonly useNegativePathCache: boolean;
+  readonly poolThreadCount: number;
+  readonly concurrentThreadCount: number;
+}
+
 export interface StartedBackingStore {
   readonly provider: NativeProviderHandle;
   /** Keep private adapter resources alive until Provider.close(). */
@@ -30,7 +37,10 @@ export interface StartedBackingStore {
 }
 
 export interface BackingStore {
-  readonly [startBackingStore]: (root: string) => StartedBackingStore;
+  readonly [startBackingStore]: (
+    root: string,
+    options: BackingStartOptions,
+  ) => StartedBackingStore;
 }
 
 export class CallbackBackingStore implements BackingStore {
@@ -40,7 +50,7 @@ export class CallbackBackingStore implements BackingStore {
     this.#callbacks = callbacks;
   }
 
-  [startBackingStore](root: string): StartedBackingStore {
+  [startBackingStore](root: string, options: BackingStartOptions): StartedBackingStore {
     const binding = loadNativeBinding();
     let nativeRef: WeakRef<NativeCallbackBackingHandle> | undefined;
     const getNative = (): NativeCallbackBackingHandle | undefined => nativeRef?.deref();
@@ -88,7 +98,7 @@ export class CallbackBackingStore implements BackingStore {
     );
     nativeRef = new WeakRef(native);
 
-    return { provider: native.startProvider(root), retain: native };
+    return { provider: native.startProvider(root, options), retain: native };
   }
 }
 

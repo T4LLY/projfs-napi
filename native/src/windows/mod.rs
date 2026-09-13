@@ -11,7 +11,7 @@ pub(crate) use projfs::{
     DirectoryEntryBufferHandle, DirectoryEntryFill, FileBasicInfo, FileState, GuidValue,
     NativeNotification, NativeNotificationCallbacks, NativeNotificationKind, NativeNotificationMapping,
     NativeNotificationMask, NativeNotificationOptions, NativeNotificationResponse, PlaceholderVersion,
-    RequiredCallbacks, SearchExpression, UpdateFailureCauses, UpdateFlags, VirtualizationContext,
+    RequiredCallbacks, SearchExpression, StartVirtualizingOptions, UpdateFailureCauses, UpdateFlags, VirtualizationContext,
     VirtualizationContextRef,
     VirtualizationInstanceId, VirtualizationInstanceInfo, compare_file_names, file_name_matches,
     get_on_disk_file_state, mark_directory_as_placeholder, name_contains_wildcards,

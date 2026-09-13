@@ -1,4 +1,4 @@
-import type { BackingStore } from "./backing-store.js";
+import type { BackingStartOptions, BackingStore } from "./backing-store.js";
 import { startBackingStore } from "./backing-store.js";
 import { asProjFsError, ProjFsError } from "./errors.js";
 import type { NativeProviderHandle } from "./native.js";
@@ -7,9 +7,17 @@ export interface ProviderOptions {
   /** Existing ProjFS virtualization root previously designated by Windows. */
   readonly root: string;
   readonly backing: BackingStore;
+  /** Enable ProjFS negative-path caching. Disabled by default. */
+  readonly negativePathCache?: boolean;
+  /** ProjFS callback worker-pool size. Zero or omitted uses the Windows default. */
+  readonly poolThreadCount?: number;
+  /** Maximum concurrent ProjFS callback workers. Zero or omitted uses the Windows default. */
+  readonly concurrentThreadCount?: number;
 }
 
 export interface Provider {
+  /** Purge the ProjFS negative-path cache and return the number of removed entries. */
+  clearNegativePathCache(): number;
   close(): Promise<void>;
 }
 
@@ -21,6 +29,18 @@ class ProviderImpl implements Provider {
   constructor(native: NativeProviderHandle, retained: object) {
     this.#native = native;
     this.#retained = retained;
+  }
+
+  clearNegativePathCache(): number {
+    const native = this.#native;
+    if (native === undefined) {
+      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
+    }
+    try {
+      return native.clearNegativePathCache();
+    } catch (error) {
+      throw asProjFsError(error, "failed to clear ProjFS negative-path cache");
+    }
   }
 
   close(): Promise<void> {
@@ -48,10 +68,39 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
     throw new ProjFsError("invalidArgument", "ProviderOptions.backing is required");
   }
 
+  const startOptions: BackingStartOptions = {
+    useNegativePathCache: optionalBoolean(options.negativePathCache, "negativePathCache"),
+    poolThreadCount: optionalU32(options.poolThreadCount, "poolThreadCount"),
+    concurrentThreadCount: optionalU32(options.concurrentThreadCount, "concurrentThreadCount"),
+  };
+
   try {
-    const started = options.backing[startBackingStore](options.root);
+    const started = options.backing[startBackingStore](options.root, startOptions);
     return new ProviderImpl(started.provider, started.retain);
   } catch (error) {
     throw asProjFsError(error, "failed to start ProjFS provider");
   }
+}
+
+function optionalBoolean(value: boolean | undefined, field: string): boolean {
+  if (value === undefined) {
+    return false;
+  }
+  if (typeof value !== "boolean") {
+    throw new ProjFsError("invalidArgument", `ProviderOptions.${field} must be a boolean`);
+  }
+  return value;
+}
+
+function optionalU32(value: number | undefined, field: string): number {
+  if (value === undefined) {
+    return 0;
+  }
+  if (!Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
+    throw new ProjFsError(
+      "invalidArgument",
+      `ProviderOptions.${field} must be an unsigned 32-bit integer`,
+    );
+  }
+  return value;
 }

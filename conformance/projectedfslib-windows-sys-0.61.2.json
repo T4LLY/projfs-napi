@@ -17,7 +17,7 @@
     },
     {
       "name": "PrjClearNegativePathCache",
-      "gap": "Windows wrapper exists, but no package operation exposes cache clearing and provider start cannot enable the negative-path cache yet"
+      "mapping": "public Provider.clearNegativePathCache through ProviderLifecycle and windows::VirtualizationContext"
     },
     {
       "name": "PrjCompleteCommand",
@@ -65,7 +65,7 @@
     },
     {
       "name": "PrjStartVirtualizing",
-      "gap": "Lifecycle is implemented, but Flags, PoolThreadCount, and ConcurrentThreadCount from PRJ_STARTVIRTUALIZING_OPTIONS are not configurable"
+      "mapping": "provider lifecycle with public negative-path-cache and worker-thread start options"
     },
     {
       "name": "PrjStopVirtualizing",
@@ -111,7 +111,7 @@
     },
     {
       "name": "PRJ_QUERY_FILE_NAME_CB",
-      "gap": "PRJ_CALLBACKS.QueryFileNameCallback is currently unset"
+      "mapping": "native provider runtime maps path existence queries to BackingSource placeholder lookup with sync/async completion"
     },
     {
       "name": "PRJ_NOTIFICATION_CB",
@@ -149,11 +149,11 @@
     },
     {
       "id": "start-virtualizing-flags",
-      "gap": "PRJ_FLAG_USE_NEGATIVE_PATH_CACHE is not configurable"
+      "mapping": "ProviderOptions.negativePathCache maps PRJ_FLAG_USE_NEGATIVE_PATH_CACHE; Provider.clearNegativePathCache invalidates misses"
     },
     {
       "id": "start-virtualizing-thread-counts",
-      "gap": "PoolThreadCount and ConcurrentThreadCount are not configurable"
+      "mapping": "ProviderOptions.poolThreadCount and concurrentThreadCount map directly to PRJ_STARTVIRTUALIZING_OPTIONS"
     }
   ]
 }

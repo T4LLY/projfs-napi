@@ -3,12 +3,41 @@ use std::{path::Path, sync::Arc};
 use crate::{
     notification::NotificationRegistration,
     windows::{
-        RequiredCallbacks, Result, VirtualizationContext, VirtualizationContextRef,
-        start_virtualizing,
+        RequiredCallbacks, Result, StartVirtualizingOptions, VirtualizationContext,
+        VirtualizationContextRef, start_virtualizing,
     },
 };
 
 use super::requests::CommandCoordinator;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ProviderStartOptions {
+    use_negative_path_cache: bool,
+    pool_thread_count: u32,
+    concurrent_thread_count: u32,
+}
+
+impl ProviderStartOptions {
+    pub(crate) const fn new(
+        use_negative_path_cache: bool,
+        pool_thread_count: u32,
+        concurrent_thread_count: u32,
+    ) -> Self {
+        Self {
+            use_negative_path_cache,
+            pool_thread_count,
+            concurrent_thread_count,
+        }
+    }
+
+    const fn into_native(self) -> StartVirtualizingOptions {
+        StartVirtualizingOptions::new(
+            self.use_negative_path_cache,
+            self.pool_thread_count,
+            self.concurrent_thread_count,
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LifecycleState {
@@ -28,8 +57,15 @@ impl ProviderLifecycle {
         root_path: &Path,
         callbacks: Arc<dyn RequiredCallbacks>,
         commands: Arc<CommandCoordinator>,
+        options: ProviderStartOptions,
     ) -> Result<Self> {
-        let context = start_virtualizing(root_path, callbacks, commands.clone(), None)?;
+        let context = start_virtualizing(
+            root_path,
+            callbacks,
+            commands.clone(),
+            options.into_native(),
+            None,
+        )?;
         Ok(Self {
             state: LifecycleState::Running,
             context: Some(context),
@@ -41,12 +77,14 @@ impl ProviderLifecycle {
         root_path: &Path,
         callbacks: Arc<dyn RequiredCallbacks>,
         commands: Arc<CommandCoordinator>,
+        options: ProviderStartOptions,
         notifications: NotificationRegistration,
     ) -> Result<Self> {
         let context = start_virtualizing(
             root_path,
             callbacks,
             commands.clone(),
+            options.into_native(),
             Some(notifications.into_native()),
         )?;
         Ok(Self {
@@ -66,6 +104,16 @@ impl ProviderLifecycle {
 
     pub(crate) fn commands(&self) -> &Arc<CommandCoordinator> {
         &self.commands
+    }
+
+    pub(crate) fn clear_negative_path_cache(&self) -> Result<u32> {
+        let context = self.context.as_ref().ok_or(
+            crate::windows::ProjectedFsError::InvalidNativeState {
+                operation: "PrjClearNegativePathCache",
+                detail: "provider is not running",
+            },
+        )?;
+        context.clear_negative_path_cache()
     }
 
     pub(crate) fn close(&mut self) {

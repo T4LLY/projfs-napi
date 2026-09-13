@@ -81,6 +81,24 @@ impl ProviderRuntime {
             context.complete_command(command_id, hresult)
         });
     }
+
+    fn query_result(result: Result<Option<PlaceholderInfo>, BackingError>) -> HResult {
+        match result {
+            Ok(Some(_)) => HResult::new(S_OK),
+            Ok(None) => HResult::from_win32(ERROR_FILE_NOT_FOUND),
+            Err(error) => backing_error(error),
+        }
+    }
+
+    fn complete_query(
+        commands: &CommandCoordinator,
+        request_id: RequestId,
+        result: Result<Option<PlaceholderInfo>, BackingError>,
+    ) {
+        let _ = commands.complete_native(request_id, move |context, command_id| {
+            context.complete_command(command_id, Self::query_result(result))
+        });
+    }
 }
 
 impl RequiredCallbacks for ProviderRuntime {
@@ -244,6 +262,30 @@ impl RequiredCallbacks for ProviderRuntime {
                 write_alignment,
                 result,
             ),
+            BackingDispatch::Pending => HResult::from_win32(ERROR_IO_PENDING),
+        }
+    }
+
+    fn query_file_name(&self, data: CallbackData<'_>) -> HResult {
+        let path = match Self::callback_path(data) {
+            Ok(path) => path,
+            Err(error) => return error,
+        };
+        let command = match self.register(data) {
+            Ok(command) => command,
+            Err(error) => return error,
+        };
+        let request_id = command.request_id();
+        let commands = self.commands.clone();
+        let completion = BackingCompletion::new(move |result| {
+            Self::complete_query(&commands, request_id, result);
+        });
+
+        match self
+            .backing
+            .get_placeholder(PlaceholderRequest::new(path), completion)
+        {
+            BackingDispatch::Complete(result) => Self::query_result(result),
             BackingDispatch::Pending => HResult::from_win32(ERROR_IO_PENDING),
         }
     }

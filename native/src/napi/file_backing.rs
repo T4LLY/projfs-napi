@@ -6,7 +6,7 @@ use crate::backing::{NativeFileBacking, NativeFileEntry};
 
 use super::{
     provider::{start_provider, NativeProviderHandle},
-    types::NativePlaceholderInfo,
+    types::{NativePlaceholderInfo, NativeProviderStartOptions},
 };
 
 #[napi(object)]
@@ -46,7 +46,11 @@ impl NativeFileBackingHandle {
     }
 
     #[napi]
-    pub fn start_provider(&self, root: OsString) -> ::napi::Result<NativeProviderHandle> {
-        start_provider(root, self.inner.clone())
+    pub fn start_provider(
+        &self,
+        root: OsString,
+        options: NativeProviderStartOptions,
+    ) -> ::napi::Result<NativeProviderHandle> {
+        start_provider(root, self.inner.clone(), options)
     }
 }

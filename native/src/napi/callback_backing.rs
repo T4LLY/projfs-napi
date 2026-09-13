@@ -26,7 +26,7 @@ use super::{
     types::{
         file_data_from_buffer, NativeBackingError, NativeDirectoryEnumerationRequest,
         NativeFileReadRequest, NativeNamespaceEntry, NativePlaceholderInfo,
-        NativePlaceholderRequest,
+        NativePlaceholderRequest, NativeProviderStartOptions,
     },
 };
 
@@ -107,8 +107,12 @@ impl NativeCallbackBackingHandle {
     }
 
     #[napi]
-    pub fn start_provider(&self, root: std::ffi::OsString) -> ::napi::Result<NativeProviderHandle> {
-        start_provider(root, self.inner.clone())
+    pub fn start_provider(
+        &self,
+        root: std::ffi::OsString,
+        options: NativeProviderStartOptions,
+    ) -> ::napi::Result<NativeProviderHandle> {
+        start_provider(root, self.inner.clone(), options)
     }
 }
 
