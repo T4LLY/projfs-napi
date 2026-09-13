@@ -29,4 +29,9 @@ export type {
   VirtualizationInstanceInfo,
 } from "./provider.js";
 export { getOnDiskFileState } from "./state.js";
-export type { OnDiskState } from "./state.js";
+export type {
+  CachedItemMutationBlockers,
+  CachedItemMutationPolicy,
+  CachedItemMutationResult,
+  OnDiskState,
+} from "./state.js";

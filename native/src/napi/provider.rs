@@ -1,11 +1,14 @@
-use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use std::{ffi::OsString, path::PathBuf, sync::Arc, thread};
 
-use ::napi::bindgen_prelude::Buffer;
-
+use ::napi::{
+    Env,
+    bindgen_prelude::{Buffer, Object},
+};
 use napi_derive::napi;
 
 use crate::{
     backing::BackingSource,
+    namespace::{delete_cached_item, update_cached_item},
     provider::{CommandCoordinator, ProviderLifecycle, ProviderRuntime},
     windows::{
         PlaceholderVersion, VirtualizationInstanceId,
@@ -13,7 +16,13 @@ use crate::{
     },
 };
 
-use super::types::{NativeProviderStartOptions, NativeVirtualizationInstanceInfo};
+use super::{
+    state::state_error,
+    types::{
+        NativeCachedItemMutationResult, NativePlaceholderInfo, NativeProviderStartOptions,
+        NativeUpdatePolicy, NativeVirtualizationInstanceInfo,
+    },
+};
 
 #[napi]
 pub fn mark_directory_as_placeholder(
@@ -83,11 +92,91 @@ impl NativeProviderHandle {
             .instance_info()
             .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
         Ok(NativeVirtualizationInstanceInfo {
-            instance_id: ::napi::bindgen_prelude::Buffer::from(
-                info.instance_id.as_u128().to_be_bytes().to_vec(),
-            ),
+            instance_id: Buffer::from(info.instance_id.as_u128().to_be_bytes().to_vec()),
             write_alignment: info.write_alignment,
         })
+    }
+
+    #[napi]
+    pub fn update_cached_item<'env>(
+        &self,
+        env: &'env Env,
+        path: OsString,
+        placeholder: NativePlaceholderInfo,
+        policy: NativeUpdatePolicy,
+    ) -> ::napi::Result<Object<'env>> {
+        let placeholder = placeholder
+            .into_core()
+            .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
+        let lifecycle = self
+            .lifecycle
+            .as_ref()
+            .ok_or_else(|| ::napi::Error::from_reason("ProjFS provider is already closed"))?;
+        let lease = lifecycle
+            .context_lease()
+            .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
+        let (deferred, promise) = env.create_deferred::<NativeCachedItemMutationResult, _>()?;
+        let policy = policy.into_core();
+
+        thread::spawn(move || {
+            let result =
+                update_cached_item(lease.context(), path.as_os_str(), &placeholder, policy);
+            drop(lease);
+            match result {
+                Ok(result) => deferred.resolve(move |_| {
+                    Ok(NativeCachedItemMutationResult::from_core(result))
+                }),
+                Err(error) => deferred.reject(state_error(error)),
+            }
+        });
+
+        Ok(promise)
+    }
+
+    #[napi]
+    pub fn delete_cached_item<'env>(
+        &self,
+        env: &'env Env,
+        path: OsString,
+        policy: NativeUpdatePolicy,
+    ) -> ::napi::Result<Object<'env>> {
+        let lifecycle = self
+            .lifecycle
+            .as_ref()
+            .ok_or_else(|| ::napi::Error::from_reason("ProjFS provider is already closed"))?;
+        let lease = lifecycle
+            .context_lease()
+            .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
+        let (deferred, promise) = env.create_deferred::<NativeCachedItemMutationResult, _>()?;
+        let policy = policy.into_core();
+
+        thread::spawn(move || {
+            let result = delete_cached_item(lease.context(), path.as_os_str(), policy);
+            drop(lease);
+            match result {
+                Ok(result) => deferred.resolve(move |_| {
+                    Ok(NativeCachedItemMutationResult::from_core(result))
+                }),
+                Err(error) => deferred.reject(state_error(error)),
+            }
+        });
+
+        Ok(promise)
+    }
+
+    #[napi]
+    pub fn drain_operations<'env>(&mut self, env: &'env Env) -> ::napi::Result<Object<'env>> {
+        let (deferred, promise) = env.create_deferred::<(), _>()?;
+        if let Some(lifecycle) = self.lifecycle.as_mut() {
+            let drain = lifecycle.begin_operation_drain();
+            thread::spawn(move || {
+                drain.wait();
+                deferred.resolve(|_| Ok(()));
+            });
+        } else {
+            deferred.resolve(|_| Ok(()));
+        }
+        Ok(promise)
     }
 
     #[napi]

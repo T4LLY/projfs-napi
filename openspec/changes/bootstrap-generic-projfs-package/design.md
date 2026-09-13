@@ -422,6 +422,16 @@ The public `OnDiskState` value preserves the five states exposed by the pinned S
 
 This phase intentionally does not expose cached-item update/delete. Those operations require the running provider's virtualization context, so an asynchronous public operation must also prevent `Provider.close()` from releasing that context while mutation work is outstanding. That lifecycle lease is handled separately rather than weakening the Phase 4 shutdown ownership.
 
+### 28. Phase 22 asynchronous cached-item mutation
+
+`Provider.updateCachedItem(path, entry, policy?)` and `Provider.deleteCachedItem(path, policy?)` are provider-scoped because both SDK operations require the running virtualization context. Their paths are root-relative ProjectedFSLib destination paths; update values reuse the public `Entry` representation so metadata and the exact 128-byte placeholder version identifiers cross the same validation boundary used elsewhere. Mutation policy and structured blocker values live in `src/state.ts`, preserving the existing ownership of cached-item state semantics without turning `provider.ts` into a second state model.
+
+Both operations cross the N-API boundary asynchronously and perform the blocking ProjectedFSLib call on a dedicated native thread. Before that thread is started, `ProviderLifecycle` issues a context lease. The lease retains only the opaque `VirtualizationContextRef` plus an operation tracker; it does not transfer ownership of `VirtualizationContext` itself. `Provider.close()` stops accepting leases, waits for all already-issued leases to finish, and only then begins callback shutdown and calls `PrjStopVirtualizing`. This prevents a successful JavaScript call from racing shutdown and dereferencing an invalid native context while leaving the JavaScript event loop available during the wait.
+
+Mutation remains non-destructive by default. Omitted public policy fields map to `PRJ_UPDATE_NONE`, and an SDK state conflict remains a normal structured `{ applied: false, blockers }` result. Other native failures reject the promise. Updates carrying symlink extended information continue to fail in the namespace state layer before `PrjUpdateFileIfNeeded`, because the pinned SDK has no extended-information update parameter.
+
+The private bridge exposes an asynchronous operation-drain step used only by `Provider.close()`. The drain moves only the `Send` lease tracker to its waiting thread; the owning `VirtualizationContext` remains inside `ProviderLifecycle` and is stopped through the existing lifecycle boundary after the drain promise resolves. This avoids inventing cross-thread ownership for the raw ProjectedFSLib context while keeping the JavaScript event loop free during mutation draining. The private bridge shape changes, so its synchronized API version advances.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

@@ -1,9 +1,11 @@
 import type { BackingStartOptions, BackingStore } from "./backing-store.js";
 import { startBackingStore } from "./backing-store.js";
-import type { PlaceholderVersion } from "./entry.js";
-import { toNativePlaceholderVersion } from "./entry.js";
+import type { Entry, PlaceholderVersion } from "./entry.js";
+import { toNativePlaceholder, toNativePlaceholderVersion } from "./entry.js";
 import { asProjFsError, ProjFsError } from "./errors.js";
 import { loadNativeBinding, type NativeProviderHandle } from "./native.js";
+import type { CachedItemMutationPolicy, CachedItemMutationResult } from "./state.js";
+import { fromNativeMutationResult, toNativeUpdatePolicy } from "./state.js";
 
 export interface MarkDirectoryAsPlaceholderOptions {
   /** Full path to the ProjFS virtualization root. */
@@ -76,6 +78,17 @@ export interface Provider {
   clearNegativePathCache(): number;
   /** Return the identifier and write alignment of the running virtualization instance. */
   getInstanceInfo(): VirtualizationInstanceInfo;
+  /** Update a cached item using a path relative to the virtualization root. */
+  updateCachedItem(
+    path: string,
+    entry: Entry,
+    policy?: CachedItemMutationPolicy,
+  ): Promise<CachedItemMutationResult>;
+  /** Delete a cached item using a path relative to the virtualization root. */
+  deleteCachedItem(
+    path: string,
+    policy?: CachedItemMutationPolicy,
+  ): Promise<CachedItemMutationResult>;
   close(): Promise<void>;
 }
 
@@ -123,19 +136,68 @@ class ProviderImpl implements Provider {
     }
   }
 
+  async updateCachedItem(
+    path: string,
+    entry: Entry,
+    policy?: CachedItemMutationPolicy,
+  ): Promise<CachedItemMutationResult> {
+    const native = this.#native;
+    if (native === undefined) {
+      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
+    }
+    if (typeof path !== "string" || path.length === 0) {
+      throw new ProjFsError("invalidArgument", "cached-item path must be non-empty");
+    }
+    const nativePath = toNativeCachedItemPath(path);
+    try {
+      const result = await native.updateCachedItem(
+        nativePath,
+        toNativePlaceholder(entry),
+        toNativeUpdatePolicy(policy),
+      );
+      return fromNativeMutationResult(result);
+    } catch (error) {
+      throw asProjFsError(error, "failed to update cached ProjFS item");
+    }
+  }
+
+  async deleteCachedItem(
+    path: string,
+    policy?: CachedItemMutationPolicy,
+  ): Promise<CachedItemMutationResult> {
+    const native = this.#native;
+    if (native === undefined) {
+      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
+    }
+    if (typeof path !== "string" || path.length === 0) {
+      throw new ProjFsError("invalidArgument", "cached-item path must be non-empty");
+    }
+    const nativePath = toNativeCachedItemPath(path);
+    try {
+      const result = await native.deleteCachedItem(nativePath, toNativeUpdatePolicy(policy));
+      return fromNativeMutationResult(result);
+    } catch (error) {
+      throw asProjFsError(error, "failed to delete cached ProjFS item");
+    }
+  }
+
   close(): Promise<void> {
     if (this.#closing !== undefined) {
       return this.#closing;
     }
     const native = this.#native;
     this.#native = undefined;
-    this.#closing = Promise.resolve()
-      .then(() => {
-        native?.close();
-      })
-      .finally(() => {
-        this.#retained = undefined;
-      });
+    this.#closing = (async () => {
+      try {
+        await native?.drainOperations();
+      } finally {
+        try {
+          native?.close();
+        } finally {
+          this.#retained = undefined;
+        }
+      }
+    })();
     return this.#closing;
   }
 }
@@ -160,6 +222,10 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
   } catch (error) {
     throw asProjFsError(error, "failed to start ProjFS provider");
   }
+}
+
+function toNativeCachedItemPath(path: string): string {
+  return path.replace(/\//gu, "\\");
 }
 
 function optionalBoolean(value: boolean | undefined, field: string): boolean {

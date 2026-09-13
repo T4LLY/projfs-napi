@@ -21,10 +21,39 @@ export interface NativeOnDiskState {
   tombstone: boolean;
 }
 
+export interface NativeUpdatePolicy {
+  allowDirtyMetadata: boolean;
+  allowDirtyData: boolean;
+  allowTombstone: boolean;
+  allowReadOnly: boolean;
+}
+
+export interface NativeMutationBlockers {
+  dirtyMetadata: boolean;
+  dirtyData: boolean;
+  tombstone: boolean;
+  readOnly: boolean;
+}
+
+export interface NativeCachedItemMutationResult {
+  applied: boolean;
+  blockers?: NativeMutationBlockers;
+}
+
 export interface NativeProviderHandle {
+  drainOperations(): Promise<void>;
   close(): void;
   clearNegativePathCache(): number;
   getInstanceInfo(): NativeVirtualizationInstanceInfo;
+  updateCachedItem(
+    path: string,
+    placeholder: NativePlaceholderInfo,
+    policy: NativeUpdatePolicy,
+  ): Promise<NativeCachedItemMutationResult>;
+  deleteCachedItem(
+    path: string,
+    policy: NativeUpdatePolicy,
+  ): Promise<NativeCachedItemMutationResult>;
 }
 
 export interface NativeEntryMetadata {
@@ -118,7 +147,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 6;
+const NATIVE_API_VERSION = 7;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
