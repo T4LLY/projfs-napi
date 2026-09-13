@@ -84,7 +84,9 @@ export type NativeDiagnosticStage =
   | "NotificationRuntimeEntered"
   | "NotificationHandlerQueued"
   | "NotificationCompletionReceived"
-  | "NotificationCompletionIssued";
+  | "NotificationCompletionIssued"
+  | "ProviderStartConfigured"
+  | "ProviderStartCompleted";
 
 export type NativeDiagnosticOperation =
   | "StartDirectoryEnumeration"
@@ -94,7 +96,8 @@ export type NativeDiagnosticOperation =
   | "GetFileData"
   | "QueryFileName"
   | "Notification"
-  | "CancelCommand";
+  | "CancelCommand"
+  | "StartProvider";
 
 export interface NativeDiagnosticEvent {
   sequence: bigint;
@@ -110,6 +113,9 @@ export interface NativeDiagnosticEvent {
   projectedItemCount?: number;
   bufferFull?: boolean;
   notificationKind?: NativeNotificationKind;
+  notificationMappingCount?: number;
+  notificationMask?: number;
+  notificationCallbackRegistered?: boolean;
 }
 
 export interface NativeDiagnosticHandlerHandle {
@@ -271,7 +277,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 12;
+const NATIVE_API_VERSION = 13;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

@@ -31,6 +31,8 @@ pub enum NativeDiagnosticStage {
     NotificationHandlerQueued,
     NotificationCompletionReceived,
     NotificationCompletionIssued,
+    ProviderStartConfigured,
+    ProviderStartCompleted,
 }
 
 impl NativeDiagnosticStage {
@@ -45,6 +47,8 @@ impl NativeDiagnosticStage {
             DiagnosticStage::NotificationHandlerQueued => Self::NotificationHandlerQueued,
             DiagnosticStage::NotificationCompletionReceived => Self::NotificationCompletionReceived,
             DiagnosticStage::NotificationCompletionIssued => Self::NotificationCompletionIssued,
+            DiagnosticStage::ProviderStartConfigured => Self::ProviderStartConfigured,
+            DiagnosticStage::ProviderStartCompleted => Self::ProviderStartCompleted,
         }
     }
 }
@@ -60,6 +64,7 @@ pub enum NativeDiagnosticOperation {
     QueryFileName,
     Notification,
     CancelCommand,
+    StartProvider,
 }
 
 impl NativeDiagnosticOperation {
@@ -73,6 +78,7 @@ impl NativeDiagnosticOperation {
             DiagnosticOperation::QueryFileName => Self::QueryFileName,
             DiagnosticOperation::Notification => Self::Notification,
             DiagnosticOperation::CancelCommand => Self::CancelCommand,
+            DiagnosticOperation::StartProvider => Self::StartProvider,
         }
     }
 }
@@ -92,6 +98,9 @@ pub struct NativeDiagnosticEvent {
     pub projected_item_count: Option<u32>,
     pub buffer_full: Option<bool>,
     pub notification_kind: Option<NativeNotificationKind>,
+    pub notification_mapping_count: Option<u32>,
+    pub notification_mask: Option<u32>,
+    pub notification_callback_registered: Option<bool>,
 }
 
 impl NativeDiagnosticEvent {
@@ -112,6 +121,9 @@ impl NativeDiagnosticEvent {
             notification_kind: event
                 .notification_kind()
                 .map(NativeNotificationKind::from_core),
+            notification_mapping_count: event.notification_mapping_count(),
+            notification_mask: event.notification_mask(),
+            notification_callback_registered: event.notification_callback_registered(),
         }
     }
 }

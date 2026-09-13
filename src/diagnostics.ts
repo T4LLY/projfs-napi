@@ -18,7 +18,9 @@ export type DiagnosticStage =
   | "notificationRuntimeEntered"
   | "notificationHandlerQueued"
   | "notificationCompletionReceived"
-  | "notificationCompletionIssued";
+  | "notificationCompletionIssued"
+  | "providerStartConfigured"
+  | "providerStartCompleted";
 
 export type DiagnosticOperation =
   | "startDirectoryEnumeration"
@@ -28,7 +30,8 @@ export type DiagnosticOperation =
   | "getFileData"
   | "queryFileName"
   | "notification"
-  | "cancelCommand";
+  | "cancelCommand"
+  | "startProvider";
 
 /**
  * Best-effort provider trace event. Diagnostics are observational only: handler
@@ -55,6 +58,12 @@ export interface DiagnosticEvent {
   /** Whether the native enumeration buffer reported insufficient capacity. */
   readonly bufferFull?: boolean;
   readonly notificationKind?: NotificationKind;
+  /** Number of notification mappings passed to PrjStartVirtualizing. */
+  readonly notificationMappingCount?: number;
+  /** Raw PRJ_NOTIFY_TYPES mask for this notification mapping. */
+  readonly notificationMask?: number;
+  /** Whether PRJ_NOTIFICATION_CB was registered for the provider start. */
+  readonly notificationCallbackRegistered?: boolean;
 }
 
 export type DiagnosticHandler = (
@@ -80,6 +89,8 @@ const stages: Record<NativeDiagnosticStage, DiagnosticStage> = {
   NotificationHandlerQueued: "notificationHandlerQueued",
   NotificationCompletionReceived: "notificationCompletionReceived",
   NotificationCompletionIssued: "notificationCompletionIssued",
+  ProviderStartConfigured: "providerStartConfigured",
+  ProviderStartCompleted: "providerStartCompleted",
 };
 
 const operations: Record<NativeDiagnosticOperation, DiagnosticOperation> = {
@@ -91,6 +102,7 @@ const operations: Record<NativeDiagnosticOperation, DiagnosticOperation> = {
   QueryFileName: "queryFileName",
   Notification: "notification",
   CancelCommand: "cancelCommand",
+  StartProvider: "startProvider",
 };
 
 export function prepareDiagnostics(
@@ -140,6 +152,9 @@ function fromNativeDiagnosticEvent(event: NativeDiagnosticEvent): DiagnosticEven
     notificationKind: event.notificationKind === undefined
       ? undefined
       : publicNotificationKind(event.notificationKind),
+    notificationMappingCount: event.notificationMappingCount,
+    notificationMask: event.notificationMask,
+    notificationCallbackRegistered: event.notificationCallbackRegistered,
   };
 }
 
