@@ -185,7 +185,7 @@ impl RequiredCallbacks for ProviderRuntime {
         let diagnostics = self.diagnostics.clone();
         let diagnostic_path = path.clone();
         let diagnostic_command_id = data.command_id();
-        let completion = BackingCompletion::new(move |result| {
+        let completion = BackingCompletion::<Vec<NamespaceEntry>>::new(move |result| {
             let _ = commands.complete_native(request_id, move |context, command_id| {
                 let (hresult, item_count) = match result {
                     Ok(entries) => {
