@@ -25,7 +25,7 @@
     },
     {
       "name": "PrjDeleteFile",
-      "gap": "Native state operation exists, but it is not reachable through the public Provider API"
+      "mapping": "public Provider.deleteCachedItem through a dedicated native thread and ProviderLifecycle context lease"
     },
     {
       "name": "PrjDoesNameContainWildCards",
@@ -73,7 +73,7 @@
     },
     {
       "name": "PrjUpdateFileIfNeeded",
-      "gap": "Native cached-item update semantics exist, but they are not reachable through the public Provider API"
+      "mapping": "public Provider.updateCachedItem through a dedicated native thread, structured blockers, and ProviderLifecycle context lease"
     },
     {
       "name": "PrjWriteFileData",
@@ -137,7 +137,7 @@
     },
     {
       "id": "file-state-and-update-flags",
-      "mapping": "native state model preserves placeholder/full/tombstone and update failure causes"
+      "mapping": "public state inspection plus Provider cached-item update/delete preserve placeholder/full/tombstone state, opt-in update flags, and structured failure causes"
     },
     {
       "id": "notification-values-and-masks",

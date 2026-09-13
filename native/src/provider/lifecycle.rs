@@ -1,10 +1,13 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, Condvar, Mutex},
+};
 
 use crate::{
     notification::NotificationRegistration,
     windows::{
-        RequiredCallbacks, Result, StartVirtualizingOptions, VirtualizationContext,
-        VirtualizationContextRef, start_virtualizing,
+        ProjectedFsError, RequiredCallbacks, Result, StartVirtualizingOptions,
+        VirtualizationContext, VirtualizationContextRef, start_virtualizing,
     },
 };
 
@@ -46,10 +49,112 @@ pub(crate) enum LifecycleState {
     Stopped,
 }
 
+#[derive(Debug)]
+struct OperationState {
+    accepting: bool,
+    active: usize,
+}
+
+#[derive(Debug)]
+struct OperationTracker {
+    state: Mutex<OperationState>,
+    idle: Condvar,
+}
+
+impl Default for OperationTracker {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(OperationState {
+                accepting: true,
+                active: 0,
+            }),
+            idle: Condvar::new(),
+        }
+    }
+}
+
+impl OperationTracker {
+    fn acquire(
+        self: &Arc<Self>,
+        context: VirtualizationContextRef,
+    ) -> Result<ProviderContextLease> {
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.accepting {
+            return Err(ProjectedFsError::InvalidNativeState {
+                operation: "provider operation",
+                detail: "provider is stopping",
+            });
+        }
+        state.active = state
+            .active
+            .checked_add(1)
+            .ok_or(ProjectedFsError::InvalidNativeState {
+                operation: "provider operation",
+                detail: "active operation count overflowed",
+            })?;
+        Ok(ProviderContextLease {
+            context,
+            tracker: self.clone(),
+        })
+    }
+
+    fn stop_accepting(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.accepting = false;
+    }
+
+    fn wait_for_idle(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while state.active != 0 {
+            state = self
+                .idle
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        debug_assert!(state.active > 0, "provider operation lease underflow");
+        state.active -= 1;
+        if state.active == 0 {
+            self.idle.notify_all();
+        }
+    }
+}
+
+pub(crate) struct ProviderContextLease {
+    context: VirtualizationContextRef,
+    tracker: Arc<OperationTracker>,
+}
+
+impl ProviderContextLease {
+    pub(crate) const fn context(&self) -> VirtualizationContextRef {
+        self.context
+    }
+}
+
+impl Drop for ProviderContextLease {
+    fn drop(&mut self) {
+        self.tracker.release();
+    }
+}
+
+pub(crate) struct ProviderOperationDrain {
+    tracker: Arc<OperationTracker>,
+}
+
+impl ProviderOperationDrain {
+    pub(crate) fn wait(self) {
+        self.tracker.wait_for_idle();
+    }
+}
+
 pub(crate) struct ProviderLifecycle {
     state: LifecycleState,
     context: Option<VirtualizationContext>,
     commands: Arc<CommandCoordinator>,
+    operations: Arc<OperationTracker>,
 }
 
 impl ProviderLifecycle {
@@ -70,6 +175,7 @@ impl ProviderLifecycle {
             state: LifecycleState::Running,
             context: Some(context),
             commands,
+            operations: Arc::new(OperationTracker::default()),
         })
     }
 
@@ -91,6 +197,7 @@ impl ProviderLifecycle {
             state: LifecycleState::Running,
             context: Some(context),
             commands,
+            operations: Arc::new(OperationTracker::default()),
         })
     }
 
@@ -100,6 +207,24 @@ impl ProviderLifecycle {
 
     pub(crate) fn context(&self) -> Option<VirtualizationContextRef> {
         self.context.as_ref().map(VirtualizationContext::as_ref)
+    }
+
+    pub(crate) fn context_lease(&self) -> Result<ProviderContextLease> {
+        let context = self.context().ok_or(ProjectedFsError::InvalidNativeState {
+            operation: "provider operation",
+            detail: "provider is not running",
+        })?;
+        self.operations.acquire(context)
+    }
+
+    pub(crate) fn begin_operation_drain(&mut self) -> ProviderOperationDrain {
+        if self.state == LifecycleState::Running {
+            self.state = LifecycleState::Stopping;
+            self.operations.stop_accepting();
+        }
+        ProviderOperationDrain {
+            tracker: self.operations.clone(),
+        }
     }
 
     pub(crate) fn commands(&self) -> &Arc<CommandCoordinator> {
@@ -121,12 +246,19 @@ impl ProviderLifecycle {
             return;
         }
 
-        self.state = LifecycleState::Stopping;
+        if self.state == LifecycleState::Running {
+            self.state = LifecycleState::Stopping;
+            self.operations.stop_accepting();
+        }
+        // Public operations acquire a lease before moving to their dedicated
+        // native thread. Let already-started operations finish before
+        // invalidating the virtualization context.
+        self.operations.wait_for_idle();
         if let Some(context) = self.context.as_ref() {
             context.begin_stop();
         }
-        // No completion may start after this point. Any completion already in
-        // progress is allowed to finish while the native context is still valid.
+        // No callback completion may start after this point. Any completion
+        // already in progress is allowed to finish while the context is valid.
         self.commands.begin_shutdown();
         if let Some(context) = self.context.take() {
             context.stop();

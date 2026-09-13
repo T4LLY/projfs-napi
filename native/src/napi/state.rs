@@ -23,7 +23,7 @@ pub fn get_on_disk_file_state<'env>(
     Ok(promise)
 }
 
-fn state_error(error: StateError) -> ::napi::Error {
+pub(crate) fn state_error(error: StateError) -> ::napi::Error {
     match error {
         StateError::Native(error) => ::napi::Error::from_reason(error.to_string()),
         StateError::ExtendedInfoCannotBeUpdated => {

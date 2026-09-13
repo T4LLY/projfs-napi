@@ -11,6 +11,9 @@ const cargoUrl = new URL("../../native/Cargo.toml", import.meta.url);
 const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
 const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
 const nativeStateUrl = new URL("../../native/src/napi/state.rs", import.meta.url);
+const nativeProviderUrl = new URL("../../native/src/napi/provider.rs", import.meta.url);
+const providerLifecycleUrl = new URL("../../native/src/provider/lifecycle.rs", import.meta.url);
+const publicProviderUrl = new URL("../../src/provider.ts", import.meta.url);
 const publicStateUrl = new URL("../../src/state.ts", import.meta.url);
 
 const expectedFunctions = [
@@ -165,6 +168,51 @@ test("phase 21 on-disk state inspection is mapped through an async public bounda
   assert.doesNotMatch(nativeState, /AsyncTask/);
   assert.match(nativeState, /inspect_on_disk\(&path\)/);
   assert.match(publicState, /export async function getOnDiskFileState/);
+});
+
+const phase22Mapped = [
+  ["functions", "PrjDeleteFile"],
+  ["functions", "PrjUpdateFileIfNeeded"],
+  ["capabilityFamilies", "file-state-and-update-flags"],
+];
+
+test("phase 22 cached-item mutation is mapped through leased async provider operations", async () => {
+  const [inventory, nativeProvider, lifecycle, publicProvider, publicState] = await Promise.all([
+    loadInventory(),
+    readFile(nativeProviderUrl, "utf8"),
+    readFile(providerLifecycleUrl, "utf8"),
+    readFile(publicProviderUrl, "utf8"),
+    readFile(publicStateUrl, "utf8"),
+  ]);
+  for (const [collection, name] of phase22Mapped) {
+    const key = collection === "capabilityFamilies" ? "id" : "name";
+    const entry = inventory[collection].find((candidate) => candidate[key] === name);
+    assert.ok(entry, `${name} must remain in the conformance inventory`);
+    assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
+    assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
+  }
+  assert.match(nativeProvider, /pub fn update_cached_item/);
+  assert.match(nativeProvider, /pub fn delete_cached_item/);
+  assert.match(nativeProvider, /context_lease\(\)/);
+  assert.match(nativeProvider, /thread::spawn\(move \|\|/);
+  assert.match(nativeProvider, /pub fn drain_operations/);
+  assert.match(lifecycle, /begin_operation_drain/);
+  assert.match(lifecycle, /operations\.wait_for_idle\(\)/);
+  assert.match(
+    lifecycle,
+    /operations\.wait_for_idle\(\);[\s\S]*context\.begin_stop\(\)/,
+    "shutdown must wait for leased provider operations before invalidating the context",
+  );
+  assert.match(publicProvider, /async updateCachedItem\(/);
+  assert.match(publicProvider, /async deleteCachedItem\(/);
+  assert.match(publicProvider, /await native\?\.drainOperations\(\)/);
+  assert.match(
+    publicProvider,
+    /finally \{[\s\S]*native\?\.close\(\);[\s\S]*#retained = undefined/,
+    "close must release the native provider even if operation draining rejects",
+  );
+  assert.match(publicState, /allowDirtyMetadata\?: boolean/);
+  assert.match(publicState, /readonly applied: false; readonly blockers:/);
 });
 
 test("private TypeScript and Rust native API versions stay synchronized", async () => {

@@ -5,8 +5,11 @@ use napi_derive::napi;
 
 use crate::{
     backing::{BackingError, BackingErrorKind, FileData},
+    namespace::{
+        EntryKind, EntryMetadata, MutationBlockers, NamespaceEntry, OnDiskState, PlaceholderInfo,
+        StateMutationResult, UpdatePolicy,
+    },
     provider::ProviderStartOptions,
-    namespace::{EntryMetadata, EntryKind, NamespaceEntry, OnDiskState, PlaceholderInfo},
     windows::PlaceholderVersion,
 };
 
@@ -50,6 +53,64 @@ impl NativeOnDiskState {
             dirty_placeholder: state.is_dirty_placeholder(),
             full: state.is_full(),
             tombstone: state.is_tombstone(),
+        }
+    }
+}
+
+#[napi(object)]
+pub struct NativeUpdatePolicy {
+    pub allow_dirty_metadata: bool,
+    pub allow_dirty_data: bool,
+    pub allow_tombstone: bool,
+    pub allow_read_only: bool,
+}
+
+impl NativeUpdatePolicy {
+    pub(crate) const fn into_core(self) -> UpdatePolicy {
+        UpdatePolicy::new()
+            .with_dirty_metadata(self.allow_dirty_metadata)
+            .with_dirty_data(self.allow_dirty_data)
+            .with_tombstone(self.allow_tombstone)
+            .with_read_only(self.allow_read_only)
+    }
+}
+
+#[napi(object)]
+pub struct NativeMutationBlockers {
+    pub dirty_metadata: bool,
+    pub dirty_data: bool,
+    pub tombstone: bool,
+    pub read_only: bool,
+}
+
+impl NativeMutationBlockers {
+    const fn from_core(blockers: MutationBlockers) -> Self {
+        Self {
+            dirty_metadata: blockers.dirty_metadata(),
+            dirty_data: blockers.dirty_data(),
+            tombstone: blockers.tombstone(),
+            read_only: blockers.read_only(),
+        }
+    }
+}
+
+#[napi(object)]
+pub struct NativeCachedItemMutationResult {
+    pub applied: bool,
+    pub blockers: Option<NativeMutationBlockers>,
+}
+
+impl NativeCachedItemMutationResult {
+    pub(crate) const fn from_core(result: StateMutationResult) -> Self {
+        match result {
+            StateMutationResult::Applied => Self {
+                applied: true,
+                blockers: None,
+            },
+            StateMutationResult::Blocked(blockers) => Self {
+                applied: false,
+                blockers: Some(NativeMutationBlockers::from_core(blockers)),
+            },
         }
     }
 }

@@ -204,3 +204,32 @@ The public API SHALL expose `getOnDiskFileState(path)` as an asynchronous packag
 
 - **WHEN** ProjectedFSLib returns unknown state bits or an invalid `FULL`/`TOMBSTONE` combination
 - **THEN** the operation SHALL reject rather than silently discarding or normalizing the invalid state
+
+### Requirement: Cached-item mutation is provider-scoped and asynchronous
+
+The public `Provider` SHALL expose `updateCachedItem(path, entry, policy?)` and `deleteCachedItem(path, policy?)` for cached items addressed by paths relative to that provider's virtualization root. Both operations SHALL execute the blocking ProjectedFSLib mutation outside the JavaScript event loop and SHALL retain the provider's virtualization context until the accepted mutation finishes.
+
+#### Scenario: Consumer updates a cached item with default safeguards
+
+- **WHEN** `Provider.updateCachedItem(path, entry)` is called without a mutation policy
+- **THEN** every destructive allowance SHALL default to `false` and the promise SHALL resolve with `applied: true` only if ProjectedFSLib applies the update
+
+#### Scenario: Consumer deletes a cached item with explicit allowances
+
+- **WHEN** `Provider.deleteCachedItem(path, policy)` explicitly enables one or more dirty-data, dirty-metadata, tombstone, or read-only allowances
+- **THEN** only those selected allowances SHALL be forwarded to `PrjDeleteFile`
+
+#### Scenario: ProjFS blocks a cached-item mutation
+
+- **WHEN** ProjectedFSLib rejects an update or delete because the selected allowances do not cover the cached item's state
+- **THEN** the promise SHALL resolve with `applied: false` and structured `dirtyMetadata`, `dirtyData`, `tombstone`, and `readOnly` blockers rather than converting the state conflict into an unspecified exception
+
+#### Scenario: Provider closes while a mutation is outstanding
+
+- **WHEN** a cached-item mutation has acquired the running provider context and `Provider.close()` is called before that mutation finishes
+- **THEN** shutdown SHALL wait for that accepted mutation to release its context lease before calling `PrjStopVirtualizing`, while later mutation calls SHALL fail as unavailable
+
+#### Scenario: Cached update contains unsupported extended information
+
+- **WHEN** `Provider.updateCachedItem` receives an entry carrying symbolic-link extended information
+- **THEN** the operation SHALL reject before `PrjUpdateFileIfNeeded` because that SDK operation cannot update extended information in place
