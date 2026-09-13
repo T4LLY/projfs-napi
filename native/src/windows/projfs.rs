@@ -16,11 +16,12 @@ use std::{
 use windows_sys::{
     core::{GUID, PCWSTR},
     Win32::Storage::ProjectedFileSystem::{
-        PrjClearNegativePathCache, PrjDoesNameContainWildCards, PrjFileNameCompare,
-        PrjFileNameMatch, PrjGetOnDiskFileState, PrjGetVirtualizationInstanceInfo,
-        PrjCompleteCommand, PrjFillDirEntryBuffer, PrjFillDirEntryBuffer2,
-        PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing, PrjStopVirtualizing,
-        PrjWritePlaceholderInfo, PrjWritePlaceholderInfo2, PRJ_CALLBACKS, PRJ_CALLBACK_DATA,
+        PrjAllocateAlignedBuffer, PrjClearNegativePathCache, PrjCompleteCommand,
+        PrjDoesNameContainWildCards, PrjFileNameCompare, PrjFileNameMatch,
+        PrjFillDirEntryBuffer, PrjFillDirEntryBuffer2, PrjFreeAlignedBuffer,
+        PrjGetOnDiskFileState, PrjGetVirtualizationInstanceInfo, PrjMarkDirectoryAsPlaceholder,
+        PrjStartVirtualizing, PrjStopVirtualizing, PrjWriteFileData, PrjWritePlaceholderInfo,
+        PrjWritePlaceholderInfo2, PRJ_CALLBACKS, PRJ_CALLBACK_DATA,
         PRJ_DIR_ENTRY_BUFFER_HANDLE, PRJ_EXTENDED_INFO, PRJ_EXTENDED_INFO_0,
         PRJ_EXTENDED_INFO_0_0, PRJ_EXT_INFO_TYPE_SYMLINK, PRJ_FILE_BASIC_INFO, PRJ_FILE_STATE,
         PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_INFO,
@@ -47,6 +48,10 @@ impl GuidValue {
 
     pub(crate) const fn as_u128(self) -> u128 {
         self.0
+    }
+
+    fn to_guid(self) -> GUID {
+        GUID::from_u128(self.0)
     }
 }
 
@@ -170,6 +175,66 @@ impl VirtualizationContextRef {
             },
             hresult,
         )
+    }
+
+    pub(crate) fn allocate_aligned_buffer(self, length: u32) -> Result<AlignedBuffer> {
+        let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        let raw = unsafe { PrjAllocateAlignedBuffer(context, length as usize) };
+        if raw.is_null() {
+            return Err(ProjectedFsError::AllocationFailed {
+                operation: "PrjAllocateAlignedBuffer",
+                size: length as usize,
+            });
+        }
+        Ok(AlignedBuffer { raw, length })
+    }
+
+    pub(crate) fn write_file_data(
+        self,
+        data_stream_id: GuidValue,
+        buffer: &AlignedBuffer,
+        byte_offset: u64,
+    ) -> Result<()> {
+        let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        let data_stream_id = data_stream_id.to_guid();
+        let hresult = unsafe {
+            PrjWriteFileData(
+                context,
+                &data_stream_id,
+                buffer.raw,
+                byte_offset,
+                buffer.length,
+            )
+        };
+        ProjectedFsError::from_hresult("PrjWriteFileData", hresult)
+    }
+}
+
+pub(crate) struct AlignedBuffer {
+    raw: *mut c_void,
+    length: u32,
+}
+
+impl AlignedBuffer {
+    pub(crate) const fn len(&self) -> u32 {
+        self.length
+    }
+
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: PrjAllocateAlignedBuffer returned an allocation of exactly
+        // `length` bytes. &mut self guarantees exclusive access until Drop.
+        unsafe { std::slice::from_raw_parts_mut(self.raw.cast::<u8>(), self.length as usize) }
+    }
+}
+
+impl Drop for AlignedBuffer {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            // SAFETY: `raw` is owned by this wrapper and was allocated by
+            // PrjAllocateAlignedBuffer. Drop runs at most once for this value.
+            unsafe { PrjFreeAlignedBuffer(self.raw) };
+            self.raw = null_mut();
+        }
     }
 }
 

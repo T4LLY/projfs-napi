@@ -48,6 +48,10 @@ pub(crate) enum ProjectedFsError {
         operation: &'static str,
         detail: &'static str,
     },
+    AllocationFailed {
+        operation: &'static str,
+        size: usize,
+    },
 }
 
 impl ProjectedFsError {
@@ -63,7 +67,9 @@ impl ProjectedFsError {
     pub(crate) const fn hresult(&self) -> Option<HResult> {
         match self {
             Self::HResult { hresult, .. } => Some(*hresult),
-            Self::InteriorNul { .. } | Self::InvalidNativeState { .. } => None,
+            Self::InteriorNul { .. }
+            | Self::InvalidNativeState { .. }
+            | Self::AllocationFailed { .. } => None,
         }
     }
 }
@@ -81,6 +87,9 @@ impl fmt::Display for ProjectedFsError {
             }
             Self::InvalidNativeState { operation, detail } => {
                 write!(formatter, "{operation} returned invalid native state: {detail}")
+            }
+            Self::AllocationFailed { operation, size } => {
+                write!(formatter, "{operation} could not allocate {size} bytes")
             }
         }
     }

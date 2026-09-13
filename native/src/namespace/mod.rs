@@ -8,4 +8,5 @@ pub(crate) use entry::{
     EntryExtendedInfo, EntryKind, EntryMetadata, NamespaceEntry, NamespaceEntryError,
 };
 pub(crate) use enumeration::{DirectoryEnumerations, EnumerationError};
+pub(crate) use hydration::{HydrationChunk, HydrationChunks, HydrationError, HydrationPlan};
 pub(crate) use placeholder::PlaceholderInfo;

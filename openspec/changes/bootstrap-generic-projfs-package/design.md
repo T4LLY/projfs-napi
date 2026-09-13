@@ -229,7 +229,7 @@ The following operations are exposed to the native core only through domain-neut
 - clear the negative-path cache;
 - query virtualization instance ID and write alignment.
 
-Enumeration buffers, placeholder writes, file-data writes, update/delete controls, extended placeholder information, and command completion remain owned by their later native-core capability phases.
+Enumeration buffers, placeholder writes, file-data writes, update/delete controls, extended placeholder information, and command completion are introduced only by their owning native-core capability phases rather than exposed as raw Phase 3 FFI.
 
 ### 11. Phase 4 virtualization lifecycle
 
@@ -293,6 +293,18 @@ The Windows adapter owns construction of `PRJ_PLACEHOLDER_INFO` and `PRJ_EXTENDE
 
 The optional EA, custom security descriptor, and alternate-stream variable-data regions of `PRJ_PLACEHOLDER_INFO` remain zero in this phase. They are not silently claimed as supported; the full-surface conformance inventory in task 6 must map those variable-data capabilities explicitly before the package can claim complete SDK coverage.
 
+### 15. Phase 8 file-data hydration
+
+`native/src/namespace/hydration.rs` owns the ProjFS-specific range calculation for one `PRJ_GET_FILE_DATA_CB` request. The backing implementation does not receive a raw callback buffer or decide Windows write alignment. Instead it receives hydration chunks whose offsets and lengths are already valid candidates for `PrjWriteFileData`.
+
+A hydration plan expands an unaligned requested range outward so that each non-final write begins at and has a length that is a multiple of the virtualization instance `WriteAlignment`. Expansion is bounded by the file size. The write that reaches end-of-file may have a non-aligned length, matching the ProjectedFSLib contract. Requests whose `byteOffset + length` exceeds the known file size are rejected before any native write. Zero-length requests require no write.
+
+The Windows adapter exclusively owns `PrjAllocateAlignedBuffer`, `PrjFreeAlignedBuffer`, and `PrjWriteFileData`. `AlignedBuffer` is RAII-managed and exposes only a mutable byte slice plus its exact length to native core code. The `DataStreamId` supplied by the originating callback is preserved as an opaque `GuidValue` and is passed unchanged to `PrjWriteFileData`. Raw aligned-buffer pointers never leave `native/src/windows/`.
+
+Hydration does not impose a package-wide chunk-size policy in this phase. A caller asks `HydrationPlan` to split the aligned write span using an explicit maximum write length. Intermediate chunks remain alignment-sized, while the final EOF chunk may be shorter. This avoids both an arbitrary core tuning constant and a single potentially multi-gigabyte allocation; the native file-backed and callback-backed implementations can choose their own bounded transfer sizes in task 5 without changing ProjFS correctness.
+
+The hydration core does not define a backing-store trait and does not perform local-file or JavaScript reads. Those remain tasks 5.1-5.3. Its responsibility ends at producing valid write chunks, allocating the ProjectedFSLib-required aligned buffer for a chunk, and submitting that filled buffer to the correct data stream.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
@@ -308,4 +320,6 @@ This is a new repository, so there is no in-repository migration. After the stan
 
 - Microsoft Projected File System overview: https://learn.microsoft.com/en-us/windows/win32/projfs/projected-file-system
 - ProjectedFSLib API reference: https://learn.microsoft.com/en-us/windows/win32/api/_projfs/
+- `PRJ_GET_FILE_DATA_CB`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nc-projectedfslib-prj_get_file_data_cb
+- `PrjWriteFileData`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjwritefiledata
 - ProjFS file-system operation notifications: https://learn.microsoft.com/en-us/windows/win32/projfs/file-system-operation-notifications

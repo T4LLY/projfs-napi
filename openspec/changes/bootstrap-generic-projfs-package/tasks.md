@@ -26,7 +26,7 @@
 - [x] 4.2 Implement asynchronous command registration, exactly-once completion, cancellation races, and shutdown races.
 - [x] 4.3a Implement the domain-neutral namespace entry model and directory-enumeration session semantics, including ProjFS ordering, filtering, restart, and buffer-resume behavior.
 - [x] 4.3b Implement placeholder creation and extended placeholder information in `namespace/placeholder.rs`; keep on-disk update/delete behavior owned by 4.3d.
-- [ ] 4.3c Implement file-data hydration in `namespace/hydration.rs`.
+- [x] 4.3c Implement file-data hydration in `namespace/hydration.rs`.
 - [ ] 4.3d Implement state inspection and update/delete behavior in `namespace/state.rs`.
 - [ ] 4.4 Implement notification mapping and provider event translation independently from N-API.
 

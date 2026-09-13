@@ -46,6 +46,30 @@ The package SHALL support both a native file-backed mode for projected content t
 - **WHEN** a consumer supplies dynamic provider callbacks
 - **THEN** the package SHALL route the relevant provider operation through the callback contract and return its result to ProjFS using the corresponding provider semantics
 
+### Requirement: File-data hydration obeys ProjFS range and alignment rules
+
+The native provider core MUST preserve the requested file range while satisfying the virtualization instance write-alignment requirements for `PrjWriteFileData`, MUST use the callback's `DataStreamId`, and MUST keep ProjectedFSLib aligned-buffer ownership outside the public or backing-store contracts.
+
+#### Scenario: Requested range is not write-aligned
+
+- **WHEN** ProjFS requests file data whose offset or required write span is not aligned to the virtualization instance write alignment
+- **THEN** the native core SHALL expand the supplied range only as needed to cover the request with valid aligned writes, bounded by the known file size
+
+#### Scenario: Hydration reaches end of file
+
+- **WHEN** the final `PrjWriteFileData` operation reaches the exact end of the projected file
+- **THEN** that final write SHALL be permitted to have a non-aligned length while its starting offset remains valid
+
+#### Scenario: Large hydration is chunked
+
+- **WHEN** a hydration span is larger than the maximum transfer length selected by a backing implementation
+- **THEN** the native core SHALL split it into ordered writes without skipping requested bytes or creating non-final unaligned writes
+
+#### Scenario: Requested range exceeds the projected file
+
+- **WHEN** the requested offset and length extend past the known projected file size or overflow the supported range
+- **THEN** hydration SHALL fail before writing data to ProjectedFSLib
+
 ### Requirement: Safe asynchronous command ownership
 
 The package MUST preserve exactly-once completion ownership for asynchronous ProjFS commands, including races between normal completion, cancellation, and provider shutdown.
