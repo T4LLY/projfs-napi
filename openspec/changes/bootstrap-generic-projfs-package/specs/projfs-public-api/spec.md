@@ -110,6 +110,30 @@ The public API SHALL represent file/directory identity, file size, all four Proj
 - **WHEN** a callback throws or its returned promise rejects
 - **THEN** the package SHALL translate that failure through `ProjFsError`/backing error semantics rather than allowing an unhandled JavaScript rejection to become provider state
 
+### Requirement: Root and directory designation is an explicit public operation
+
+The public API SHALL expose `markDirectoryAsPlaceholder(options)` separately from `createProvider(options)`. The operation SHALL represent the complete `PrjMarkDirectoryAsPlaceholder` input needed to designate a virtualization root or convert an existing full-path directory into a directory placeholder.
+
+#### Scenario: Consumer designates a new virtualization root
+
+- **WHEN** `markDirectoryAsPlaceholder` is called without `targetPath`
+- **THEN** the package SHALL designate `root` using the exact 16-byte `instanceId` and SHALL NOT start a provider as a side effect
+
+#### Scenario: Consumer converts an existing directory
+
+- **WHEN** `markDirectoryAsPlaceholder` is called with `targetPath`
+- **THEN** the package SHALL forward that full path as the ProjectedFSLib target directory rather than treating it as a provider-relative namespace path
+
+#### Scenario: Consumer supplies optional version identifiers
+
+- **WHEN** `version` is supplied
+- **THEN** `providerId` and `contentId` SHALL each be validated as exactly 128 bytes and forwarded together
+
+#### Scenario: Consumer supplies malformed designation identifiers
+
+- **WHEN** `instanceId` is not exactly 16 bytes or either placeholder version identifier is not exactly 128 bytes
+- **THEN** the public operation SHALL fail before invoking the native ProjectedFSLib call
+
 ### Requirement: Public provider start does not silently redesignate a root
 
 `createProvider(options)` SHALL start the configured root as an existing ProjFS virtualization root and SHALL NOT call root-designation APIs on every provider start.

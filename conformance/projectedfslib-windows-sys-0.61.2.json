@@ -61,7 +61,7 @@
     },
     {
       "name": "PrjMarkDirectoryAsPlaceholder",
-      "gap": "Safe native wrapper exists, but root/directory designation is not exposed as a package operation"
+      "mapping": "public markDirectoryAsPlaceholder supports virtualization-root designation and existing-directory placeholder conversion with optional exact placeholder version data"
     },
     {
       "name": "PrjStartVirtualizing",

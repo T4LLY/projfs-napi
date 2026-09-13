@@ -98,11 +98,18 @@ interface NativeBinding {
     readFile: (request: NativeFileReadRequest) => void,
   ) => NativeCallbackBackingHandle;
   NativeFileBacking: new (entries: NativeFileBackingEntry[]) => NativeFileBackingHandle;
+  markDirectoryAsPlaceholder(
+    root: string,
+    targetPath: string | undefined,
+    providerId: Buffer | undefined,
+    contentId: Buffer | undefined,
+    instanceId: Buffer,
+  ): void;
 }
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 4;
+const NATIVE_API_VERSION = 5;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

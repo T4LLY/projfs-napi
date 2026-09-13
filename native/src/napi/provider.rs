@@ -1,13 +1,58 @@
 use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
+use ::napi::bindgen_prelude::Buffer;
+
 use napi_derive::napi;
 
 use crate::{
     backing::BackingSource,
     provider::{CommandCoordinator, ProviderLifecycle, ProviderRuntime},
+    windows::{
+        PlaceholderVersion, VirtualizationInstanceId,
+        mark_directory_as_placeholder as mark_directory_placeholder,
+    },
 };
 
 use super::types::{NativeProviderStartOptions, NativeVirtualizationInstanceInfo};
+
+#[napi]
+pub fn mark_directory_as_placeholder(
+    root: OsString,
+    target_path: Option<OsString>,
+    provider_id: Option<Buffer>,
+    content_id: Option<Buffer>,
+    instance_id: Buffer,
+) -> ::napi::Result<()> {
+    let version = match (provider_id, content_id) {
+        (None, None) => None,
+        (Some(provider_id), Some(content_id)) => Some(PlaceholderVersion::new(
+            exact_bytes::<128>(provider_id, "providerId")?,
+            exact_bytes::<128>(content_id, "contentId")?,
+        )),
+        _ => {
+            return Err(::napi::Error::from_reason(
+                "providerId and contentId must be supplied together",
+            ));
+        }
+    };
+    let instance_id = VirtualizationInstanceId::from_u128(u128::from_be_bytes(
+        exact_bytes::<16>(instance_id, "instanceId")?,
+    ));
+    let root = PathBuf::from(root);
+    let target = target_path.map(PathBuf::from);
+
+    mark_directory_placeholder(&root, target.as_deref(), version.as_ref(), instance_id)
+        .map_err(|error| ::napi::Error::from_reason(error.to_string()))
+}
+
+fn exact_bytes<const N: usize>(buffer: Buffer, field: &str) -> ::napi::Result<[u8; N]> {
+    buffer.as_ref().try_into().map_err(|_| {
+        ::napi::Error::from_reason(format!(
+            "{field} must contain exactly {N} bytes, got {}",
+            buffer.len()
+        ))
+    })
+}
 
 #[napi(js_name = "NativeProvider")]
 pub struct NativeProviderHandle {

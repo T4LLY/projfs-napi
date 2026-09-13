@@ -1,7 +1,56 @@
 import type { BackingStartOptions, BackingStore } from "./backing-store.js";
 import { startBackingStore } from "./backing-store.js";
+import type { PlaceholderVersion } from "./entry.js";
+import { toNativePlaceholderVersion } from "./entry.js";
 import { asProjFsError, ProjFsError } from "./errors.js";
-import type { NativeProviderHandle } from "./native.js";
+import { loadNativeBinding, type NativeProviderHandle } from "./native.js";
+
+export interface MarkDirectoryAsPlaceholderOptions {
+  /** Full path to the ProjFS virtualization root. */
+  readonly root: string;
+  /**
+   * Full path to an existing directory to convert into a directory placeholder.
+   * Omit to designate `root` itself as the virtualization root.
+   */
+  readonly targetPath?: string;
+  /** Optional provider-defined version information for the target placeholder. */
+  readonly version?: PlaceholderVersion;
+  /** Opaque 16-byte identifier for the virtualization instance. */
+  readonly instanceId: Uint8Array;
+}
+
+/**
+ * Designate a virtualization root or convert an existing directory beneath that
+ * root into a ProjFS directory placeholder. This operation is independent from
+ * createProvider/Provider.close lifetime and mirrors PrjMarkDirectoryAsPlaceholder.
+ */
+export function markDirectoryAsPlaceholder(options: MarkDirectoryAsPlaceholderOptions): void {
+  if (typeof options.root !== "string" || options.root.length === 0) {
+    throw new ProjFsError("invalidArgument", "root must be a non-empty path");
+  }
+  if (options.targetPath !== undefined && typeof options.targetPath !== "string") {
+    throw new ProjFsError("invalidArgument", "targetPath must be a path when provided");
+  }
+  if (!(options.instanceId instanceof Uint8Array) || options.instanceId.byteLength !== 16) {
+    throw new ProjFsError("invalidArgument", "instanceId must contain exactly 16 bytes");
+  }
+
+  const version = options.version === undefined
+    ? undefined
+    : toNativePlaceholderVersion(options.version);
+
+  try {
+    loadNativeBinding().markDirectoryAsPlaceholder(
+      options.root,
+      options.targetPath,
+      version?.providerId,
+      version?.contentId,
+      Buffer.from(options.instanceId),
+    );
+  } catch (error) {
+    throw asProjFsError(error, "failed to mark ProjFS directory as a placeholder");
+  }
+}
 
 export interface ProviderOptions {
   /** Existing ProjFS virtualization root previously designated by Windows. */

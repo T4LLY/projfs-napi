@@ -21,5 +21,10 @@ export type {
   NotificationMapping,
   NotificationSelection,
 } from "./notifications.js";
-export { createProvider } from "./provider.js";
-export type { Provider, ProviderOptions, VirtualizationInstanceInfo } from "./provider.js";
+export { createProvider, markDirectoryAsPlaceholder } from "./provider.js";
+export type {
+  MarkDirectoryAsPlaceholderOptions,
+  Provider,
+  ProviderOptions,
+  VirtualizationInstanceInfo,
+} from "./provider.js";

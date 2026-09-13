@@ -190,6 +190,7 @@ The Phase 1 public symbol ownership is fixed as follows:
 | Symbol | Owner | Responsibility |
 | --- | --- | --- |
 | `createProvider` | `src/provider.ts` | Create and start a provider for one virtualization root and return its lifecycle handle. |
+| `markDirectoryAsPlaceholder` | `src/provider.ts` | Designate a virtualization root or convert an existing directory to a directory placeholder without coupling that one-time operation to provider start. |
 | `Provider` | `src/provider.ts` | Own the running provider lifetime and package-level provider operations. |
 | `ProviderOptions` | `src/provider.ts` | Supply the virtualization root, backing implementation, and provider configuration. |
 | `Entry`, `EntryMetadata` | `src/entry.ts` | Represent domain-neutral projected namespace and metadata values. |
@@ -400,6 +401,16 @@ The operation is valid only while the provider is running. The native provider h
 The write alignment is returned exactly as reported by ProjectedFSLib and is the same value used internally by hydration planning for aligned `PrjWriteFileData` calls. The TypeScript boundary validates that the native instance identifier contains exactly 16 bytes and that write alignment is a positive integer before returning the public value.
 
 On-disk state inspection is intentionally not added in this phase. Microsoft documents that `PrjGetOnDiskFileState` may cause callbacks into a running provider and may deadlock depending on provider design. A callback-backed JavaScript provider therefore requires an asynchronous public boundary before that operation is exposed safely.
+
+### 26. Phase 20 directory-placeholder marking and root designation
+
+`PrjMarkDirectoryAsPlaceholder` remains separate from `createProvider()`. ProjectedFSLib requires a new virtualization root to be designated before `PrjStartVirtualizing`, but that designation is a one-time instance operation rather than provider-start behavior. Automatically re-marking a root on every start would therefore combine two different lifecycles and can change an established instance unexpectedly.
+
+The public `markDirectoryAsPlaceholder(options)` operation maps the complete function rather than exposing only a root-initialization convenience. Omitting `targetPath` designates `root` as the virtualization root; supplying `targetPath` converts that existing full-path directory into a directory placeholder. The package deliberately does not reinterpret the SDK's full target path as a root-relative namespace path.
+
+The caller owns virtualization-instance identity policy. `instanceId` is an opaque 16-byte value and is passed through without GUID-string parsing or automatic generation. This keeps persistence/reuse policy outside the library while still allowing callers to use any GUID generation mechanism they choose. Optional `PlaceholderVersion` data reuses the existing exact 128-byte public identifiers; the private native bridge rejects partial version pairs and length mismatches before entering ProjectedFSLib.
+
+Because this adds a new private N-API operation, the Rust/TypeScript native bridge version advances together. The raw `PrjMarkDirectoryAsPlaceholder` call and Windows GUID representation remain isolated under `native/src/windows/`.
 
 ## Risks / Trade-offs
 

@@ -152,6 +152,30 @@ The native provider core SHALL maintain directory-enumeration state per ProjFS e
 - **WHEN** `PrjFillDirEntryBuffer` reports insufficient space before any entry was emitted in the current callback
 - **THEN** the provider SHALL return `HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)` and SHALL NOT advance past that entry
 
+### Requirement: Directory placeholder marking preserves ProjFS designation semantics
+
+The package SHALL expose `PrjMarkDirectoryAsPlaceholder` as a package operation without coupling it to provider start. The operation SHALL preserve the caller-supplied virtualization instance identifier, optional target-directory path, and optional placeholder version identifiers exactly.
+
+#### Scenario: New virtualization root is designated
+
+- **WHEN** the caller marks an existing directory without a target path
+- **THEN** the package SHALL pass that directory as `rootPathName`, SHALL omit `targetPathName`, and SHALL associate the exact 16-byte virtualization instance identifier before `PrjStartVirtualizing` is used for that root
+
+#### Scenario: Existing directory is converted to a directory placeholder
+
+- **WHEN** the caller supplies both the virtualization root and an existing target directory
+- **THEN** the package SHALL pass both full paths to `PrjMarkDirectoryAsPlaceholder` and SHALL NOT reinterpret the target as a provider-relative path
+
+#### Scenario: Directory placeholder version is supplied
+
+- **WHEN** the caller supplies placeholder version information
+- **THEN** the package SHALL preserve all 128 bytes of both provider and content identifiers and SHALL fail before the native call if either identifier has any other length
+
+#### Scenario: Virtualization instance identifier has an invalid size
+
+- **WHEN** the caller supplies an instance identifier that is not exactly 16 bytes
+- **THEN** the package SHALL reject the operation before calling ProjectedFSLib
+
 ### Requirement: Placeholder creation preserves ProjFS metadata and symlink semantics
 
 The native provider core SHALL create placeholders from domain-neutral basic metadata and exact provider/content identifiers without exposing `PRJ_PLACEHOLDER_INFO` or `PRJ_EXTENDED_INFO` outside the Windows adapter. Symbolic-link information SHALL be represented independently from whether the projected entry is a file or directory.

@@ -67,11 +67,20 @@ export function toNativeMetadata(metadata: EntryMetadata): NativeEntryMetadata {
   };
 }
 
+export function toNativePlaceholderVersion(version: PlaceholderVersion): {
+  providerId: Buffer;
+  contentId: Buffer;
+} {
+  return {
+    providerId: exactId(version.providerId, "providerId"),
+    contentId: exactId(version.contentId, "contentId"),
+  };
+}
+
 export function toNativePlaceholder(entry: Entry): NativePlaceholderInfo {
   return {
     metadata: toNativeMetadata(entry.metadata),
-    providerId: exactId(entry.version.providerId, "providerId"),
-    contentId: exactId(entry.version.contentId, "contentId"),
+    ...toNativePlaceholderVersion(entry.version),
     symlinkTarget: entry.symlinkTarget,
   };
 }
