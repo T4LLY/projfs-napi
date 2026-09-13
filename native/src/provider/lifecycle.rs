@@ -4,6 +4,8 @@ use crate::windows::{
     RequiredCallbacks, Result, VirtualizationContext, VirtualizationContextRef, start_virtualizing,
 };
 
+use super::requests::CommandCoordinator;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LifecycleState {
     Running,
@@ -14,14 +16,20 @@ pub(crate) enum LifecycleState {
 pub(crate) struct ProviderLifecycle {
     state: LifecycleState,
     context: Option<VirtualizationContext>,
+    commands: Arc<CommandCoordinator>,
 }
 
 impl ProviderLifecycle {
-    pub(crate) fn start(root_path: &Path, callbacks: Arc<dyn RequiredCallbacks>) -> Result<Self> {
-        let context = start_virtualizing(root_path, callbacks)?;
+    pub(crate) fn start(
+        root_path: &Path,
+        callbacks: Arc<dyn RequiredCallbacks>,
+        commands: Arc<CommandCoordinator>,
+    ) -> Result<Self> {
+        let context = start_virtualizing(root_path, callbacks, commands.clone())?;
         Ok(Self {
             state: LifecycleState::Running,
             context: Some(context),
+            commands,
         })
     }
 
@@ -33,15 +41,26 @@ impl ProviderLifecycle {
         self.context.as_ref().map(VirtualizationContext::as_ref)
     }
 
+    pub(crate) fn commands(&self) -> &Arc<CommandCoordinator> {
+        &self.commands
+    }
+
     pub(crate) fn close(&mut self) {
         if self.state == LifecycleState::Stopped {
             return;
         }
 
         self.state = LifecycleState::Stopping;
+        if let Some(context) = self.context.as_ref() {
+            context.begin_stop();
+        }
+        // No completion may start after this point. Any completion already in
+        // progress is allowed to finish while the native context is still valid.
+        self.commands.begin_shutdown();
         if let Some(context) = self.context.take() {
             context.stop();
         }
+        self.commands.finish_shutdown();
         self.state = LifecycleState::Stopped;
     }
 }

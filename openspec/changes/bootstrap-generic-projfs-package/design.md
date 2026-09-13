@@ -248,6 +248,23 @@ Shutdown ordering is fixed as:
 
 `VirtualizationContext` is RAII-owned and performs the same ordered stop from `Drop`, so a native context cannot be leaked merely because an upper layer exits early. Async command draining is intentionally not part of this phase; exactly-once async completion and cancellation races remain task 4.2.
 
+### 12. Phase 5 asynchronous command ownership
+
+Every required provider callback is tracked from callback entry, before provider code can decide to pend the operation. This is necessary because ProjFS may invoke `PRJ_CANCEL_COMMAND_CB` concurrently with the original callback. Cancellation therefore cannot be modeled only after `ERROR_IO_PENDING` has been returned. A cancellation that reaches the adapter before the original callback has registered its command is retained as an early-cancellation marker and consumed by that callback on entry rather than being lost.
+
+`native/src/provider/requests.rs` owns the command state machine. A callback begins in `Invoked`, may register one async request and move through `Registered` to `Pending`, and may have exactly one completion claim move it to `Completing`. A cancellation token is shared with the eventual worker so cancellation is cooperative as well as preventing a later native completion.
+
+The Windows adapter invokes command-entry and command-exit hooks around every required callback and installs `PRJ_CANCEL_COMMAND_CB`. A callback that returns `ERROR_IO_PENDING` without first registering an async request is rejected as an invalid provider state instead of creating an untracked native command. `PrjCompleteCommand` remains isolated in `native/src/windows/`; the provider command coordinator receives only the lifetime-safe virtualization-context wrapper.
+
+Shutdown ordering is extended as follows:
+
+1. stop accepting new command registrations and mark non-completing work cancelled;
+2. wait for any command that already owns completion to finish its single `PrjCompleteCommand` call;
+3. stop the virtualization instance;
+4. discard callback-local command records that could only have belonged to callbacks being drained by `PrjStopVirtualizing`.
+
+No timeout is used to guess that an in-flight completion is safe to abandon. The context remains valid until completion ownership has been resolved, so shutdown cannot race a `PrjCompleteCommand` call against `PrjStopVirtualizing`. Extended completion parameters for asynchronous enumeration and notification callbacks remain in their owning later phases.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.

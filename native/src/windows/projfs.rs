@@ -17,8 +17,9 @@ use windows_sys::{
     Win32::Storage::ProjectedFileSystem::{
         PrjClearNegativePathCache, PrjDoesNameContainWildCards, PrjFileNameCompare,
         PrjFileNameMatch, PrjGetOnDiskFileState, PrjGetVirtualizationInstanceInfo,
-        PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing, PrjStopVirtualizing, PRJ_CALLBACKS,
-        PRJ_CALLBACK_DATA, PRJ_DIR_ENTRY_BUFFER_HANDLE, PRJ_FILE_STATE,
+        PrjCompleteCommand, PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing,
+        PrjStopVirtualizing, PRJ_CALLBACKS, PRJ_CALLBACK_DATA, PRJ_DIR_ENTRY_BUFFER_HANDLE,
+        PRJ_FILE_STATE,
         PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_VERSION_INFO,
         PRJ_VIRTUALIZATION_INSTANCE_INFO,
     },
@@ -111,9 +112,17 @@ pub(crate) struct VirtualizationInstanceInfo {
     pub(crate) write_alignment: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct VirtualizationContextRef {
-    raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
+    raw: usize,
+}
+
+impl VirtualizationContextRef {
+    pub(crate) fn complete_command(self, command_id: i32, result: HResult) -> Result<()> {
+        let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        let hresult = unsafe { PrjCompleteCommand(context, command_id, result.value(), null()) };
+        ProjectedFsError::from_hresult("PrjCompleteCommand", hresult)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -128,7 +137,7 @@ impl CallbackData<'_> {
 
     pub(crate) fn context(self) -> VirtualizationContextRef {
         VirtualizationContextRef {
-            raw: self.raw.NamespaceVirtualizationContext,
+            raw: self.raw.NamespaceVirtualizationContext as usize,
         }
     }
 
@@ -162,6 +171,18 @@ impl CallbackData<'_> {
 
     pub(crate) fn triggering_process_image_file_name(self) -> Option<OsString> {
         wide_ptr_to_os_string(self.raw.TriggeringProcessImageFileName)
+    }
+}
+
+#[cfg(test)]
+impl CallbackData<'static> {
+    pub(crate) fn for_test(command_id: i32) -> Self {
+        let mut raw = Box::new(PRJ_CALLBACK_DATA::default());
+        raw.CommandId = command_id;
+        raw.NamespaceVirtualizationContext = 1usize as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        Self {
+            raw: Box::leak(raw),
+        }
     }
 }
 
@@ -208,15 +229,28 @@ pub(crate) trait RequiredCallbacks: Send + Sync + 'static {
     fn get_file_data(&self, data: CallbackData<'_>, byte_offset: u64, length: u32) -> HResult;
 }
 
+pub(crate) trait CommandCallbacks: Send + Sync + 'static {
+    fn callback_started(&self, command_id: i32) -> bool;
+
+    fn callback_finished(&self, command_id: i32, result: HResult) -> HResult;
+
+    fn cancel_command(&self, command_id: i32);
+}
+
 struct CallbackInstance {
     callbacks: Arc<dyn RequiredCallbacks>,
+    commands: Arc<dyn CommandCallbacks>,
     stopping: AtomicBool,
 }
 
 impl CallbackInstance {
-    fn new(callbacks: Arc<dyn RequiredCallbacks>) -> Self {
+    fn new(
+        callbacks: Arc<dyn RequiredCallbacks>,
+        commands: Arc<dyn CommandCallbacks>,
+    ) -> Self {
         Self {
             callbacks,
+            commands,
             stopping: AtomicBool::new(false),
         }
     }
@@ -253,7 +287,9 @@ impl VirtualizationContext {
     }
 
     pub(crate) fn as_ref(&self) -> VirtualizationContextRef {
-        VirtualizationContextRef { raw: self.raw }
+        VirtualizationContextRef {
+            raw: self.raw as usize,
+        }
     }
 
     pub(crate) fn clear_negative_path_cache(&self) -> Result<u32> {
@@ -273,10 +309,14 @@ impl VirtualizationContext {
         })
     }
 
-    fn stop_inner(&mut self) {
+    pub(crate) fn begin_stop(&self) {
         if let Some(callback_instance) = self.callback_instance.as_ref() {
             callback_instance.begin_stop();
         }
+    }
+
+    fn stop_inner(&mut self) {
+        self.begin_stop();
         if !self.raw.is_null() {
             unsafe { PrjStopVirtualizing(self.raw) };
             self.raw = null_mut();
@@ -300,9 +340,10 @@ impl Drop for VirtualizationContext {
 pub(crate) fn start_virtualizing(
     root_path: &Path,
     callbacks: Arc<dyn RequiredCallbacks>,
+    commands: Arc<dyn CommandCallbacks>,
 ) -> Result<VirtualizationContext> {
     let root = WideInput::from_path(root_path, "root_path")?;
-    let callback_instance = Box::new(CallbackInstance::new(callbacks));
+    let callback_instance = Box::new(CallbackInstance::new(callbacks, commands));
     let instance_context = (&*callback_instance as *const CallbackInstance).cast::<c_void>();
     let raw_callbacks = PRJ_CALLBACKS {
         StartDirectoryEnumerationCallback: Some(start_directory_enumeration_callback),
@@ -312,7 +353,7 @@ pub(crate) fn start_virtualizing(
         GetFileDataCallback: Some(get_file_data_callback),
         QueryFileNameCallback: None,
         NotificationCallback: None,
-        CancelCommandCallback: None,
+        CancelCommandCallback: Some(cancel_command_callback),
     };
     let mut context: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT = null_mut();
     let hresult = unsafe {
@@ -470,10 +511,29 @@ unsafe fn invoke_required_callback(
         return HResult::from_win32(ERROR_OPERATION_ABORTED).value();
     }
 
-    catch_unwind(AssertUnwindSafe(|| {
-        invoke(instance, CallbackData { raw: raw_data }).value()
+    let command_id = raw_data.CommandId;
+    if !instance.commands.callback_started(command_id) {
+        return invalid_parameter().value();
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        invoke(instance, CallbackData { raw: raw_data })
     }))
-    .unwrap_or(E_FAIL)
+    .unwrap_or(HResult::new(E_FAIL));
+    instance.commands.callback_finished(command_id, result).value()
+}
+
+unsafe extern "system" fn cancel_command_callback(data: *const PRJ_CALLBACK_DATA) {
+    let Some(raw_data) = (unsafe { data.as_ref() }) else {
+        return;
+    };
+    let instance = raw_data.InstanceContext as *const CallbackInstance;
+    let Some(instance) = (unsafe { instance.as_ref() }) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        instance.commands.cancel_command(raw_data.CommandId);
+    }));
 }
 
 fn invalid_parameter() -> HResult {

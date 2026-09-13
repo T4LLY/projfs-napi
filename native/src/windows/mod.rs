@@ -7,7 +7,7 @@ pub(crate) use error::{
     ERROR_OPERATION_ABORTED, ERROR_PATH_NOT_FOUND, S_OK,
 };
 pub(crate) use projfs::{
-    CallbackData, DirectoryEntryBufferHandle, FileState, GuidValue, PlaceholderVersion,
+    CallbackData, CommandCallbacks, DirectoryEntryBufferHandle, FileState, GuidValue, PlaceholderVersion,
     RequiredCallbacks, SearchExpression, VirtualizationContext, VirtualizationContextRef,
     VirtualizationInstanceId, VirtualizationInstanceInfo, compare_file_names, file_name_matches,
     get_on_disk_file_state, mark_directory_as_placeholder, name_contains_wildcards,
