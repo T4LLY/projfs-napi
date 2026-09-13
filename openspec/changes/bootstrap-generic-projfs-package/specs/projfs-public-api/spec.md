@@ -186,6 +186,40 @@ The public `Provider` SHALL expose negative-path-cache invalidation whenever pro
 - **WHEN** `Provider.clearNegativePathCache()` is called after provider shutdown has begun
 - **THEN** the operation SHALL fail rather than using a released virtualization context
 
+### Requirement: Provider notifications are asynchronous through the public lifecycle
+
+`ProviderOptions.notifications` SHALL optionally register one public notification handler and zero or more root-relative notification mappings. Omitted mappings SHALL preserve ProjectedFSLib's documented default notification set rather than replacing it with a package-selected mask. Public handlers MAY return either immediately or through a promise, but the Node/N-API bridge SHALL never block a ProjectedFSLib callback thread waiting for JavaScript.
+
+#### Scenario: Consumer enables notifications without explicit mappings
+
+- **WHEN** `ProviderOptions.notifications.handler` is supplied and `mappings` is omitted
+- **THEN** the provider SHALL register `PRJ_NOTIFICATION_CB` with zero native mappings so ProjectedFSLib applies its documented default file-opened, new-file-created, and file-overwritten notifications
+
+#### Scenario: Consumer supplies nested notification mappings
+
+- **WHEN** multiple notification roots overlap
+- **THEN** the native registration SHALL order deeper roots before ancestors while preserving suppression and every selected `PRJ_NOTIFY_TYPES` value
+
+#### Scenario: JavaScript completes a notification asynchronously
+
+- **WHEN** the notification handler returns a promise or otherwise settles after the native callback has returned
+- **THEN** the callback SHALL first return `HRESULT_FROM_WIN32(ERROR_IO_PENDING)` and later complete that command exactly once through `PrjCompleteCommand` with `PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION`
+
+#### Scenario: Consumer changes a supported per-item notification mask
+
+- **WHEN** the handler responds to file-opened, new-file-created, file-overwritten, or file-renamed with `notificationMask`
+- **THEN** the selected events, suppression value, or existing-mask sentinel SHALL be preserved through the native notification completion path
+
+#### Scenario: Consumer vetoes an operation
+
+- **WHEN** the handler returns a signed 32-bit failing HRESULT for a notification that ProjectedFSLib permits a provider to fail
+- **THEN** that HRESULT SHALL be returned as the notification completion result rather than normalized to a package-specific error
+
+#### Scenario: Notification handler throws or rejects
+
+- **WHEN** the public notification handler throws or its promise rejects
+- **THEN** the pending ProjectedFSLib notification SHALL be completed with `E_FAIL` rather than remaining indefinitely pending
+
 ### Requirement: On-disk ProjFS state inspection is asynchronous and context-free
 
 The public API SHALL expose `getOnDiskFileState(path)` as an asynchronous package operation taking the full filesystem path required by `PrjGetOnDiskFileState`. The operation SHALL NOT require a `Provider` handle solely to call an SDK function that has no virtualization-context parameter. The blocking native query SHALL execute outside both the JavaScript event loop and the shared libuv worker pool so provider callbacks can use either without being starved by the state query itself.

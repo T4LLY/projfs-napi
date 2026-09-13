@@ -26,7 +26,7 @@ impl NotificationSet {
         self.0 == 0
     }
 
-    fn to_native(self) -> NativeNotificationMask {
+    pub(crate) fn to_native(self) -> NativeNotificationMask {
         let mut native = NativeNotificationMask::none();
         for kind in NotificationKind::ALL {
             if self.contains(kind) {
@@ -107,6 +107,13 @@ impl NotificationKind {
             }
             Self::FilePreConvertToFull => NativeNotificationKind::FilePreConvertToFull,
         }
+    }
+
+    pub(crate) const fn supports_mask_update(self) -> bool {
+        matches!(
+            self,
+            Self::FileOpened | Self::NewFileCreated | Self::FileOverwritten | Self::FileRenamed
+        )
     }
 
     pub(crate) const fn from_native(value: NativeNotificationKind) -> Self {

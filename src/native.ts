@@ -40,6 +40,54 @@ export interface NativeCachedItemMutationResult {
   blockers?: NativeMutationBlockers;
 }
 
+
+export type NativeNotificationKind =
+  | "FileOpened"
+  | "NewFileCreated"
+  | "FileOverwritten"
+  | "PreDelete"
+  | "PreRename"
+  | "PreSetHardlink"
+  | "FileRenamed"
+  | "HardlinkCreated"
+  | "FileHandleClosedNoModification"
+  | "FileHandleClosedFileModified"
+  | "FileHandleClosedFileDeleted"
+  | "FilePreConvertToFull";
+
+export type NativeNotificationSelectionMode = "Events" | "Suppress";
+export type NativeNotificationMaskMode = "UseExisting" | "Events" | "Suppress";
+
+export interface NativeNotificationMapping {
+  root: string;
+  mode: NativeNotificationSelectionMode;
+  notifications: NativeNotificationKind[];
+}
+
+export interface NativeNotificationRequest {
+  requestId: bigint;
+  kind: NativeNotificationKind;
+  path: string;
+  destinationPath?: string;
+  isDirectory: boolean;
+  deletedWasModified?: boolean;
+  triggeringProcessId: number;
+  triggeringProcessImageFileName?: string;
+}
+
+export interface NativeNotificationHandlerResponse {
+  hresult: number;
+  maskMode?: NativeNotificationMaskMode;
+  notifications: NativeNotificationKind[];
+}
+
+export interface NativeNotificationHandlerHandle {
+  resolveNotification(
+    requestId: bigint,
+    response: NativeNotificationHandlerResponse,
+  ): void;
+}
+
 export interface NativeProviderHandle {
   drainOperations(): Promise<void>;
   close(): void;
@@ -114,7 +162,12 @@ export interface NativeCallbackBackingHandle {
   resolveDirectory(requestId: bigint, entries: NativeNamespaceEntry[]): void;
   resolveFileRead(requestId: bigint, data: Buffer): void;
   reject(requestId: bigint, error: NativeBackingError): void;
-  startProvider(root: string, options: NativeProviderStartOptions): NativeProviderHandle;
+  startProvider(
+    root: string,
+    options: NativeProviderStartOptions,
+    notificationHandler?: NativeNotificationHandlerHandle,
+    notificationMappings?: NativeNotificationMapping[],
+  ): NativeProviderHandle;
 }
 
 export interface NativeFileBackingEntry {
@@ -124,7 +177,12 @@ export interface NativeFileBackingEntry {
 }
 
 export interface NativeFileBackingHandle {
-  startProvider(root: string, options: NativeProviderStartOptions): NativeProviderHandle;
+  startProvider(
+    root: string,
+    options: NativeProviderStartOptions,
+    notificationHandler?: NativeNotificationHandlerHandle,
+    notificationMappings?: NativeNotificationMapping[],
+  ): NativeProviderHandle;
 }
 
 interface NativeBinding {
@@ -136,6 +194,9 @@ interface NativeBinding {
     readFile: (request: NativeFileReadRequest) => void,
   ) => NativeCallbackBackingHandle;
   NativeFileBacking: new (entries: NativeFileBackingEntry[]) => NativeFileBackingHandle;
+  NativeNotificationHandler: new (
+    callback: (request: NativeNotificationRequest) => void,
+  ) => NativeNotificationHandlerHandle;
   markDirectoryAsPlaceholder(
     root: string,
     targetPath: string | undefined,
@@ -147,7 +208,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 7;
+const NATIVE_API_VERSION = 8;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

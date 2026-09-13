@@ -1,9 +1,6 @@
 use std::{ffi::OsString, sync::Arc};
 
-use crate::windows::{
-    CallbackData, HResult, NativeNotification, NativeNotificationCallbacks,
-    NativeNotificationResponse, S_OK,
-};
+use crate::windows::{CallbackData, HResult, NativeNotification};
 
 use super::mapping::{NotificationKind, NotificationMaskUpdate};
 
@@ -26,7 +23,6 @@ impl TriggeringProcess {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NotificationEvent {
     kind: NotificationKind,
-    command_id: i32,
     path: OsString,
     destination_path: Option<OsString>,
     is_directory: bool,
@@ -35,10 +31,12 @@ pub(crate) struct NotificationEvent {
 }
 
 impl NotificationEvent {
-    fn from_native(data: CallbackData<'_>, notification: NativeNotification) -> Option<Self> {
+    pub(crate) fn from_native(
+        data: CallbackData<'_>,
+        notification: NativeNotification,
+    ) -> Option<Self> {
         Some(Self {
             kind: NotificationKind::from_native(notification.kind()),
-            command_id: data.command_id(),
             path: data.file_path()?,
             destination_path: notification.destination_path().map(OsString::from),
             is_directory: notification.is_directory(),
@@ -52,10 +50,6 @@ impl NotificationEvent {
 
     pub(crate) const fn kind(&self) -> NotificationKind {
         self.kind
-    }
-
-    pub(crate) const fn command_id(&self) -> i32 {
-        self.command_id
     }
 
     pub(crate) fn path(&self) -> &OsString {
@@ -86,13 +80,6 @@ pub(crate) struct NotificationResponse {
 }
 
 impl NotificationResponse {
-    pub(crate) const fn success() -> Self {
-        Self {
-            result: HResult::new(S_OK),
-            mask_update: None,
-        }
-    }
-
     pub(crate) const fn from_hresult(result: HResult) -> Self {
         Self {
             result,
@@ -104,37 +91,47 @@ impl NotificationResponse {
         self.mask_update = Some(mask_update);
         self
     }
+
+    pub(crate) const fn result(self) -> HResult {
+        self.result
+    }
+
+    pub(crate) const fn mask_update(self) -> Option<NotificationMaskUpdate> {
+        self.mask_update
+    }
+}
+
+pub(crate) enum NotificationDispatch {
+    Complete(NotificationResponse),
+    Pending,
+}
+
+pub(crate) struct NotificationCompletion {
+    complete: Option<Box<dyn FnOnce(NotificationResponse) + Send + 'static>>,
+}
+
+impl NotificationCompletion {
+    pub(crate) fn new(
+        complete: impl FnOnce(NotificationResponse) + Send + 'static,
+    ) -> Self {
+        Self {
+            complete: Some(Box::new(complete)),
+        }
+    }
+
+    pub(crate) fn complete(mut self, response: NotificationResponse) {
+        if let Some(complete) = self.complete.take() {
+            complete(response);
+        }
+    }
 }
 
 pub(crate) trait NotificationHandler: Send + Sync + 'static {
-    fn handle(&self, event: NotificationEvent) -> NotificationResponse;
-}
-
-pub(crate) struct NotificationBridge {
-    handler: Arc<dyn NotificationHandler>,
-}
-
-impl NotificationBridge {
-    pub(crate) fn new(handler: Arc<dyn NotificationHandler>) -> Self {
-        Self { handler }
-    }
-}
-
-impl NativeNotificationCallbacks for NotificationBridge {
-    fn notification(
+    fn handle(
         &self,
-        data: CallbackData<'_>,
-        notification: NativeNotification,
-    ) -> NativeNotificationResponse {
-        let Some(event) = NotificationEvent::from_native(data, notification) else {
-            return NativeNotificationResponse::invalid_parameter();
-        };
-        let response = self.handler.handle(event);
-        NativeNotificationResponse::new(
-            response.result,
-            response
-                .mask_update
-                .map(NotificationMaskUpdate::to_native),
-        )
-    }
+        event: NotificationEvent,
+        completion: NotificationCompletion,
+    ) -> NotificationDispatch;
 }
+
+pub(crate) type SharedNotificationHandler = Arc<dyn NotificationHandler>;

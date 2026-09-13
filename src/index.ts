@@ -17,8 +17,12 @@ export { ProjFsError } from "./errors.js";
 export type { ProjFsErrorCode } from "./errors.js";
 export type {
   Notification,
+  NotificationHandler,
   NotificationKind,
   NotificationMapping,
+  NotificationMaskUpdate,
+  NotificationOptions,
+  NotificationResponse,
   NotificationSelection,
 } from "./notifications.js";
 export { createProvider, markDirectoryAsPlaceholder } from "./provider.js";

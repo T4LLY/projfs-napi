@@ -38,6 +38,19 @@ export class FileBackingStore implements BackingStore {
         sourcePath: entry.sourcePath,
       })),
     );
-    return { provider: native.startProvider(root, options), retain: native };
+    const nativeOptions = {
+      useNegativePathCache: options.useNegativePathCache,
+      poolThreadCount: options.poolThreadCount,
+      concurrentThreadCount: options.concurrentThreadCount,
+    };
+    return {
+      provider: native.startProvider(
+        root,
+        nativeOptions,
+        options.notificationHandler,
+        options.notificationMappings,
+      ),
+      retain: native,
+    };
   }
 }

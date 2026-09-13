@@ -28,7 +28,9 @@ use windows_sys::{
         PRJ_FILE_STATE_HYDRATED_PLACEHOLDER, PRJ_FILE_STATE_PLACEHOLDER,
         PRJ_FILE_STATE_TOMBSTONE, PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_INFO,
         PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS, PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0,
+        PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_0,
         PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_1, PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION,
+        PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION,
         PRJ_NOTIFICATION, PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_DELETED,
         PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_MODIFIED,
         PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_NO_MODIFICATION, PRJ_NOTIFICATION_FILE_OPENED,
@@ -55,7 +57,7 @@ use windows_sys::{
 
 use super::error::{
     E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INVALID_PARAMETER,
-    ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
+    ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -272,6 +274,23 @@ pub(crate) struct VirtualizationContextRef {
 impl VirtualizationContextRef {
     pub(crate) fn complete_command(self, command_id: i32, result: HResult) -> Result<()> {
         self.complete_command_inner(command_id, result, null())
+    }
+
+    pub(crate) fn complete_notification_command(
+        self,
+        command_id: i32,
+        result: HResult,
+        mask: NativeNotificationMask,
+    ) -> Result<()> {
+        let extended = PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS {
+            CommandType: PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION,
+            Anonymous: PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0 {
+                Notification: PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_0 {
+                    NotificationMask: mask.raw(),
+                },
+            },
+        };
+        self.complete_command_inner(command_id, result, &extended)
     }
 
     pub(crate) fn complete_enumeration_command(
@@ -883,6 +902,10 @@ impl NativeNotificationResponse {
 
     pub(crate) fn invalid_parameter() -> Self {
         Self::new(HResult::from_win32(ERROR_INVALID_PARAMETER), None)
+    }
+
+    pub(crate) fn pending() -> Self {
+        Self::new(HResult::from_win32(ERROR_IO_PENDING), None)
     }
 }
 

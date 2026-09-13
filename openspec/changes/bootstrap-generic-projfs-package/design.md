@@ -432,6 +432,18 @@ Mutation remains non-destructive by default. Omitted public policy fields map to
 
 The private bridge exposes an asynchronous operation-drain step used only by `Provider.close()`. The drain moves only the `Send` lease tracker to its waiting thread; the owning `VirtualizationContext` remains inside `ProviderLifecycle` and is stopped through the existing lifecycle boundary after the drain promise resolves. This avoids inventing cross-thread ownership for the raw ProjectedFSLib context while keeping the JavaScript event loop free during mutation draining. The private bridge shape changes, so its synchronized API version advances.
 
+### 29. Phase 23 asynchronous provider notifications
+
+The public notification surface is attached to `ProviderOptions.notifications` rather than to either backing implementation. `src/notifications.ts` owns public event, mapping, response, and mask-update values; `provider.ts` only prepares and retains that adapter for the same lifetime as the backing adapter. Both file-backed and callback-backed providers therefore enter the same native notification registration path. Omitting explicit mappings passes a zero-length mapping array to ProjectedFSLib, preserving the SDK default notification set instead of inventing a package default. Core notification mapping still sorts descendants before ancestors as required by ProjectedFSLib.
+
+The N-API notification adapter never synchronously waits for JavaScript. It stores a one-shot core `NotificationCompletion`, dispatches an owned notification request through a non-blocking napi-rs `ThreadsafeFunction`, and returns `NotificationDispatch::Pending`. The provider notification runtime has already registered the callback invocation with the shared command coordinator, so the Windows callback returns `ERROR_IO_PENDING`. A synchronous JavaScript return is intentionally handled by the same promise-settlement path as an asynchronous return; once settled, the adapter resolves the one-shot completion and the command coordinator arbitrates cancellation, shutdown, and exactly-once completion.
+
+`ProviderNotificationRuntime` is a separate provider-core component rather than another responsibility added to the main provider runtime. It translates immediate core handlers directly, while pending handlers complete through `VirtualizationContextRef::complete_notification_command`. That Windows-only helper constructs `PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS` with `PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION` and the requested notification mask. Explicit mask updates remain limited to file-opened, new-file-created, file-overwritten, and file-renamed notifications, matching the notification callback fields that the pinned SDK documents as mask-bearing. If no update is requested for an asynchronous notification, completion uses `PRJ_NOTIFY_USE_EXISTING_MASK`.
+
+The public handler receives domain-neutral paths, operation kind, directory/deletion state, and triggering-process metadata. It may return a signed 32-bit HRESULT so pre-operation notifications can preserve ProjectedFSLib veto semantics, plus an optional per-item mask update. Throws, rejected promises, or malformed responses fail the pending notification rather than leaking a command. The native handler object is retained until `Provider.close()` finishes; late JavaScript settlement after cancellation or shutdown is ignored because the native command coordinator already owns that race. The private N-API bridge shape changes and therefore advances to version 8.
+
+Closing the notification gaps does not complete task 6. The pinned `PRJ_PLACEHOLDER_INFO` structure also contains EA, custom security-descriptor, and alternate-stream variable-data regions. Those regions are still zeroed, so Phase 23 adds them to the conformance inventory as an explicit remaining gap instead of allowing a notification-only change to produce a false full-surface claim.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
@@ -455,3 +467,7 @@ This is a new repository, so there is no in-repository migration. After the stan
 - `PrjDeleteFile`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjdeletefile
 - `PRJ_UPDATE_TYPES`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/ne-projectedfslib-prj_update_types
 - ProjFS file-system operation notifications: https://learn.microsoft.com/en-us/windows/win32/projfs/file-system-operation-notifications
+- `PRJ_NOTIFICATION_CB`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nc-projectedfslib-prj_notification_cb
+- File-system operation notifications: https://learn.microsoft.com/en-us/windows/win32/projfs/file-system-operation-notifications
+- Asynchronous callback handling: https://learn.microsoft.com/en-us/windows/win32/projfs/asynchronous-callback-handling
+- `PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/ns-projectedfslib-prj_complete_command_extended_parameters

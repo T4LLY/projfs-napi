@@ -3,17 +3,15 @@ mod mapping;
 
 use std::sync::Arc;
 
-use crate::windows::NativeNotificationOptions;
-
 pub(crate) use event::{
-    NotificationEvent, NotificationHandler, NotificationResponse, TriggeringProcess,
+    NotificationCompletion, NotificationDispatch, NotificationEvent, NotificationHandler,
+    NotificationResponse, SharedNotificationHandler, TriggeringProcess,
 };
 pub(crate) use mapping::{
     NotificationKind, NotificationMapping, NotificationMappingError, NotificationMaskUpdate,
     NotificationSelection, NotificationSet,
 };
 
-use event::NotificationBridge;
 use mapping::prepare_mappings;
 
 pub(crate) struct NotificationRegistration {
@@ -29,10 +27,12 @@ impl NotificationRegistration {
         Self { handler, mappings }
     }
 
-    pub(crate) fn into_native(self) -> NativeNotificationOptions {
-        NativeNotificationOptions::new(
-            Arc::new(NotificationBridge::new(self.handler)),
-            prepare_mappings(&self.mappings),
-        )
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        SharedNotificationHandler,
+        Vec<crate::windows::NativeNotificationMapping>,
+    ) {
+        (self.handler, prepare_mappings(&self.mappings))
     }
 }
