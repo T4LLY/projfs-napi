@@ -15,7 +15,7 @@ use crate::windows::{
     file_name_matches, name_contains_wildcards,
 };
 
-use super::entry::NamespaceEntry;
+use super::entry::{EntryExtendedInfo, NamespaceEntry};
 
 #[derive(Default)]
 pub(crate) struct DirectoryEnumerations {
@@ -184,8 +184,13 @@ struct ProjFsEntrySink {
 
 impl DirectoryEntrySink for ProjFsEntrySink {
     fn push(&mut self, entry: &NamespaceEntry) -> Result<DirectoryEntryFill, ProjectedFsError> {
-        self.buffer
-            .fill_entry(entry.name(), entry.metadata().to_file_basic_info())
+        self.buffer.fill_entry(
+            entry.name(),
+            entry.metadata().to_file_basic_info(),
+            entry
+                .extended_info()
+                .map(EntryExtendedInfo::symlink_target),
+        )
     }
 }
 

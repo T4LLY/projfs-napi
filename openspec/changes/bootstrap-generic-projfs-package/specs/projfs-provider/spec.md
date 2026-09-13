@@ -97,3 +97,27 @@ The native provider core SHALL maintain directory-enumeration state per ProjFS e
 
 - **WHEN** `PrjFillDirEntryBuffer` reports insufficient space before any entry was emitted in the current callback
 - **THEN** the provider SHALL return `HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)` and SHALL NOT advance past that entry
+
+### Requirement: Placeholder creation preserves ProjFS metadata and symlink semantics
+
+The native provider core SHALL create placeholders from domain-neutral basic metadata and exact provider/content identifiers without exposing `PRJ_PLACEHOLDER_INFO` or `PRJ_EXTENDED_INFO` outside the Windows adapter. Symbolic-link information SHALL be represented independently from whether the projected entry is a file or directory.
+
+#### Scenario: Regular placeholder is created
+
+- **WHEN** a provider supplies file-or-directory metadata and placeholder version identifiers without symbolic-link information
+- **THEN** the Windows adapter SHALL create the placeholder with `PrjWritePlaceholderInfo` and SHALL preserve all `PRJ_FILE_BASIC_INFO` fields and all 128 bytes of each version identifier
+
+#### Scenario: Symbolic-link placeholder is created
+
+- **WHEN** a provider supplies symbolic-link target information for a projected entry
+- **THEN** the Windows adapter SHALL create the placeholder with `PrjWritePlaceholderInfo2` and `PRJ_EXT_INFO_TYPE_SYMLINK` while retaining the entry's independent file-or-directory metadata
+
+#### Scenario: Symbolic link is enumerated
+
+- **WHEN** directory enumeration emits an entry with symbolic-link target information
+- **THEN** the Windows adapter SHALL use `PrjFillDirEntryBuffer2` for that entry and SHALL keep the target alive for the duration of the native call
+
+#### Scenario: Symbolic-link target cannot cross the native string boundary
+
+- **WHEN** symbolic-link target data contains an interior NUL code unit
+- **THEN** the provider core SHALL reject it before calling ProjectedFSLib

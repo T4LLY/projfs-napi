@@ -2,6 +2,7 @@ use std::{
     cmp::Ordering,
     ffi::{OsStr, OsString, c_void},
     marker::PhantomData,
+    mem::size_of,
     os::windows::ffi::{OsStrExt, OsStringExt},
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
@@ -17,11 +18,13 @@ use windows_sys::{
     Win32::Storage::ProjectedFileSystem::{
         PrjClearNegativePathCache, PrjDoesNameContainWildCards, PrjFileNameCompare,
         PrjFileNameMatch, PrjGetOnDiskFileState, PrjGetVirtualizationInstanceInfo,
-        PrjCompleteCommand, PrjFillDirEntryBuffer, PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing,
-        PrjStopVirtualizing, PRJ_CALLBACKS, PRJ_CALLBACK_DATA, PRJ_DIR_ENTRY_BUFFER_HANDLE,
-        PRJ_FILE_BASIC_INFO, PRJ_FILE_STATE,
-        PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_VERSION_INFO,
-        PRJ_VIRTUALIZATION_INSTANCE_INFO,
+        PrjCompleteCommand, PrjFillDirEntryBuffer, PrjFillDirEntryBuffer2,
+        PrjMarkDirectoryAsPlaceholder, PrjStartVirtualizing, PrjStopVirtualizing,
+        PrjWritePlaceholderInfo, PrjWritePlaceholderInfo2, PRJ_CALLBACKS, PRJ_CALLBACK_DATA,
+        PRJ_DIR_ENTRY_BUFFER_HANDLE, PRJ_EXTENDED_INFO, PRJ_EXTENDED_INFO_0,
+        PRJ_EXTENDED_INFO_0_0, PRJ_EXT_INFO_TYPE_SYMLINK, PRJ_FILE_BASIC_INFO, PRJ_FILE_STATE,
+        PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_INFO,
+        PRJ_PLACEHOLDER_VERSION_INFO, PRJ_VIRTUALIZATION_INSTANCE_INFO,
     },
 };
 
@@ -122,6 +125,51 @@ impl VirtualizationContextRef {
         let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
         let hresult = unsafe { PrjCompleteCommand(context, command_id, result.value(), null()) };
         ProjectedFsError::from_hresult("PrjCompleteCommand", hresult)
+    }
+
+    pub(crate) fn write_placeholder_info(
+        self,
+        destination_path: &OsStr,
+        file_basic_info: FileBasicInfo,
+        version: &PlaceholderVersion,
+        symlink_target: Option<&OsStr>,
+    ) -> Result<()> {
+        let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        let destination = WideInput::from_os_str(destination_path, "destination_path")?;
+        let placeholder_info = build_placeholder_info(file_basic_info, version);
+        let placeholder_info_size = size_of::<PRJ_PLACEHOLDER_INFO>() as u32;
+
+        let hresult = if let Some(target) = symlink_target {
+            let target = WideInput::from_os_str(target, "symlink_target")?;
+            let extended_info = build_symlink_extended_info(&target);
+            unsafe {
+                PrjWritePlaceholderInfo2(
+                    context,
+                    destination.as_ptr(),
+                    &placeholder_info,
+                    placeholder_info_size,
+                    &extended_info,
+                )
+            }
+        } else {
+            unsafe {
+                PrjWritePlaceholderInfo(
+                    context,
+                    destination.as_ptr(),
+                    &placeholder_info,
+                    placeholder_info_size,
+                )
+            }
+        };
+
+        ProjectedFsError::from_hresult(
+            if symlink_target.is_some() {
+                "PrjWritePlaceholderInfo2"
+            } else {
+                "PrjWritePlaceholderInfo"
+            },
+            hresult,
+        )
     }
 }
 
@@ -272,17 +320,57 @@ impl DirectoryEntryBufferHandle {
         self,
         file_name: &OsStr,
         file_basic_info: FileBasicInfo,
+        symlink_target: Option<&OsStr>,
     ) -> Result<DirectoryEntryFill> {
         let file_name = WideInput::from_os_str(file_name, "file_name")?;
         let raw_info = file_basic_info.to_raw();
-        let hresult = unsafe {
-            PrjFillDirEntryBuffer(file_name.as_ptr(), &raw_info, self.raw)
+        let (hresult, operation) = if let Some(target) = symlink_target {
+            let target = WideInput::from_os_str(target, "symlink_target")?;
+            let extended_info = build_symlink_extended_info(&target);
+            (
+                unsafe {
+                    PrjFillDirEntryBuffer2(
+                        self.raw,
+                        file_name.as_ptr(),
+                        &raw_info,
+                        &extended_info,
+                    )
+                },
+                "PrjFillDirEntryBuffer2",
+            )
+        } else {
+            (
+                unsafe { PrjFillDirEntryBuffer(file_name.as_ptr(), &raw_info, self.raw) },
+                "PrjFillDirEntryBuffer",
+            )
         };
         if hresult == HResult::from_win32(ERROR_INSUFFICIENT_BUFFER).value() {
             return Ok(DirectoryEntryFill::InsufficientBuffer);
         }
-        ProjectedFsError::from_hresult("PrjFillDirEntryBuffer", hresult)?;
+        ProjectedFsError::from_hresult(operation, hresult)?;
         Ok(DirectoryEntryFill::Added)
+    }
+}
+
+fn build_placeholder_info(
+    file_basic_info: FileBasicInfo,
+    version: &PlaceholderVersion,
+) -> PRJ_PLACEHOLDER_INFO {
+    let mut raw = PRJ_PLACEHOLDER_INFO::default();
+    raw.FileBasicInfo = file_basic_info.to_raw();
+    raw.VersionInfo = version.to_raw();
+    raw
+}
+
+fn build_symlink_extended_info(target: &WideInput) -> PRJ_EXTENDED_INFO {
+    PRJ_EXTENDED_INFO {
+        InfoType: PRJ_EXT_INFO_TYPE_SYMLINK,
+        NextInfoOffset: 0,
+        Anonymous: PRJ_EXTENDED_INFO_0 {
+            Symlink: PRJ_EXTENDED_INFO_0_0 {
+                TargetName: target.as_ptr(),
+            },
+        },
     }
 }
 
@@ -690,6 +778,32 @@ mod tests {
         let raw = PlaceholderVersion::new(provider_id, content_id).to_raw();
         assert_eq!(raw.ProviderID, provider_id);
         assert_eq!(raw.ContentID, content_id);
+    }
+
+    #[test]
+    fn placeholder_info_zeroes_optional_variable_sections() {
+        let info = build_placeholder_info(
+            FileBasicInfo::new(false, 42, 1, 2, 3, 4, 0x20),
+            &PlaceholderVersion::new([0x11; 128], [0x22; 128]),
+        );
+        assert_eq!(info.EaInformation.EaBufferSize, 0);
+        assert_eq!(info.EaInformation.OffsetToFirstEa, 0);
+        assert_eq!(info.SecurityInformation.SecurityBufferSize, 0);
+        assert_eq!(info.SecurityInformation.OffsetToSecurityDescriptor, 0);
+        assert_eq!(info.StreamsInformation.StreamsInfoBufferSize, 0);
+        assert_eq!(info.StreamsInformation.OffsetToFirstStreamInfo, 0);
+        assert_eq!(info.VersionInfo.ProviderID, [0x11; 128]);
+        assert_eq!(info.VersionInfo.ContentID, [0x22; 128]);
+    }
+
+    #[test]
+    fn symlink_extended_info_points_at_full_target() {
+        let target = WideInput::from_str("..\\target", "target").expect("target");
+        let extended = build_symlink_extended_info(&target);
+        assert_eq!(extended.InfoType, PRJ_EXT_INFO_TYPE_SYMLINK);
+        assert_eq!(extended.NextInfoOffset, 0);
+        let symlink = unsafe { extended.Anonymous.Symlink };
+        assert_eq!(symlink.TargetName, target.as_ptr());
     }
 
     #[test]

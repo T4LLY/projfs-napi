@@ -1,4 +1,7 @@
-use std::{ffi::{OsStr, OsString}, os::windows::ffi::OsStrExt};
+use std::{
+    ffi::{OsStr, OsString},
+    os::windows::ffi::OsStrExt,
+};
 
 use crate::windows::FileBasicInfo;
 
@@ -70,9 +73,29 @@ impl EntryMetadata {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum EntryExtendedInfo {
+    Symlink { target: OsString },
+}
+
+impl EntryExtendedInfo {
+    pub(crate) fn symlink(target: impl Into<OsString>) -> Result<Self, NamespaceEntryError> {
+        let target = target.into();
+        validate_symlink_target(&target)?;
+        Ok(Self::Symlink { target })
+    }
+
+    pub(crate) fn symlink_target(&self) -> &OsStr {
+        match self {
+            Self::Symlink { target } => target,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NamespaceEntry {
     name: OsString,
     metadata: EntryMetadata,
+    extended_info: Option<EntryExtendedInfo>,
 }
 
 impl NamespaceEntry {
@@ -80,9 +103,29 @@ impl NamespaceEntry {
         name: impl Into<OsString>,
         metadata: EntryMetadata,
     ) -> Result<Self, NamespaceEntryError> {
+        Self::with_extended_info(name, metadata, None)
+    }
+
+    pub(crate) fn symlink(
+        name: impl Into<OsString>,
+        metadata: EntryMetadata,
+        target: impl Into<OsString>,
+    ) -> Result<Self, NamespaceEntryError> {
+        Self::with_extended_info(name, metadata, Some(EntryExtendedInfo::symlink(target)?))
+    }
+
+    fn with_extended_info(
+        name: impl Into<OsString>,
+        metadata: EntryMetadata,
+        extended_info: Option<EntryExtendedInfo>,
+    ) -> Result<Self, NamespaceEntryError> {
         let name = name.into();
         validate_entry_name(&name)?;
-        Ok(Self { name, metadata })
+        Ok(Self {
+            name,
+            metadata,
+            extended_info,
+        })
     }
 
     pub(crate) fn name(&self) -> &OsStr {
@@ -92,6 +135,10 @@ impl NamespaceEntry {
     pub(crate) const fn metadata(&self) -> EntryMetadata {
         self.metadata
     }
+
+    pub(crate) fn extended_info(&self) -> Option<&EntryExtendedInfo> {
+        self.extended_info.as_ref()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -100,6 +147,7 @@ pub(crate) enum NamespaceEntryError {
     RelativeName,
     PathSeparator,
     InteriorNul,
+    SymlinkTargetInteriorNul,
     DirectoryHasNonZeroSize,
     FileSizeOutOfRange,
 }
@@ -123,6 +171,16 @@ fn validate_entry_name(name: &OsStr) -> Result<(), NamespaceEntryError> {
             }
             _ => {}
         }
+    }
+    Ok(())
+}
+
+fn validate_symlink_target(target: &OsStr) -> Result<(), NamespaceEntryError> {
+    // Symlink targets may legitimately be relative or absolute paths and may
+    // contain separators. The native boundary only requires that the target can
+    // be represented as one NUL-terminated Windows string.
+    if target.encode_wide().any(|unit| unit == 0) {
+        return Err(NamespaceEntryError::SymlinkTargetInteriorNul);
     }
     Ok(())
 }
@@ -170,5 +228,29 @@ mod tests {
         assert!(!raw.is_directory());
         assert_eq!(raw.file_size(), 42);
         assert_eq!(raw.file_attributes(), 0x21);
+    }
+
+    #[test]
+    fn symlink_is_extended_info_not_a_third_file_kind() {
+        let entry = NamespaceEntry::symlink(
+            "link",
+            metadata(EntryKind::Directory, 0),
+            "..\\target",
+        )
+        .expect("symlink");
+        assert_eq!(entry.metadata().kind(), EntryKind::Directory);
+        assert_eq!(
+            entry.extended_info().map(EntryExtendedInfo::symlink_target),
+            Some(OsStr::new("..\\target"))
+        );
+    }
+
+    #[test]
+    fn symlink_target_preserves_path_syntax_but_rejects_nul() {
+        assert!(EntryExtendedInfo::symlink("C:\\target\\file").is_ok());
+        assert_eq!(
+            EntryExtendedInfo::symlink("bad\0target"),
+            Err(NamespaceEntryError::SymlinkTargetInteriorNul)
+        );
     }
 }

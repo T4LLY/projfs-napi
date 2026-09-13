@@ -283,6 +283,16 @@ Enumeration follows the ProjectedFSLib contract exactly:
 
 `DirectoryEntryBufferHandle` remains a safe opaque wrapper in the Windows adapter. Only that adapter constructs `PRJ_FILE_BASIC_INFO` and calls `PrjFillDirEntryBuffer`; namespace code receives an `Added`/`InsufficientBuffer` result and never owns the native buffer. Extended directory information and symlink enumeration are intentionally left to the placeholder/extended-info phase rather than being partially implemented here.
 
+### 14. Phase 7 placeholder creation and extended information
+
+Placeholder creation is kept separate from on-disk placeholder replacement. `namespace/placeholder.rs` owns the provider-core value that combines basic metadata, the exact 128-byte provider/content identifiers, and optional extended information. `namespace/state.rs` remains the sole owner of `PrjUpdateFileIfNeeded` and `PrjDeleteFile`, so update policy and dirty/full/tombstone handling are not mixed into placeholder creation.
+
+A symbolic link is not modeled as a third `EntryKind`. ProjectedFSLib represents a symlink as ordinary file-or-directory basic metadata plus `PRJ_EXTENDED_INFO` with `PRJ_EXT_INFO_TYPE_SYMLINK`. The native model therefore keeps file/directory identity in `EntryMetadata` and adds symlink target information orthogonally. This preserves directory symlinks and avoids inventing semantics that do not exist in ProjFS.
+
+The Windows adapter owns construction of `PRJ_PLACEHOLDER_INFO` and `PRJ_EXTENDED_INFO`. Regular placeholders use `PrjWritePlaceholderInfo`; symlink placeholders use `PrjWritePlaceholderInfo2`. Directory enumeration follows the same rule: ordinary entries continue through `PrjFillDirEntryBuffer`, while symlink entries use `PrjFillDirEntryBuffer2`. Raw extended-info unions and UTF-16 pointers never leave `native/src/windows/`.
+
+The optional EA, custom security descriptor, and alternate-stream variable-data regions of `PRJ_PLACEHOLDER_INFO` remain zero in this phase. They are not silently claimed as supported; the full-surface conformance inventory in task 6 must map those variable-data capabilities explicitly before the package can claim complete SDK coverage.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
