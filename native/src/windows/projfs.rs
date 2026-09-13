@@ -16,21 +16,29 @@ use std::{
 use windows_sys::{
     core::{GUID, PCWSTR},
     Win32::Storage::ProjectedFileSystem::{
-        PrjAllocateAlignedBuffer, PrjClearNegativePathCache, PrjCompleteCommand,
+        PrjAllocateAlignedBuffer, PrjClearNegativePathCache, PrjCompleteCommand, PrjDeleteFile,
         PrjDoesNameContainWildCards, PrjFileNameCompare, PrjFileNameMatch,
         PrjFillDirEntryBuffer, PrjFillDirEntryBuffer2, PrjFreeAlignedBuffer,
         PrjGetOnDiskFileState, PrjGetVirtualizationInstanceInfo, PrjMarkDirectoryAsPlaceholder,
-        PrjStartVirtualizing, PrjStopVirtualizing, PrjWriteFileData, PrjWritePlaceholderInfo,
-        PrjWritePlaceholderInfo2, PRJ_CALLBACKS, PRJ_CALLBACK_DATA,
+        PrjStartVirtualizing, PrjStopVirtualizing, PrjUpdateFileIfNeeded, PrjWriteFileData,
+        PrjWritePlaceholderInfo, PrjWritePlaceholderInfo2, PRJ_CALLBACKS, PRJ_CALLBACK_DATA,
         PRJ_DIR_ENTRY_BUFFER_HANDLE, PRJ_EXTENDED_INFO, PRJ_EXTENDED_INFO_0,
         PRJ_EXTENDED_INFO_0_0, PRJ_EXT_INFO_TYPE_SYMLINK, PRJ_FILE_BASIC_INFO, PRJ_FILE_STATE,
-        PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_INFO,
-        PRJ_PLACEHOLDER_VERSION_INFO, PRJ_VIRTUALIZATION_INSTANCE_INFO,
+        PRJ_FILE_STATE_DIRTY_PLACEHOLDER, PRJ_FILE_STATE_FULL,
+        PRJ_FILE_STATE_HYDRATED_PLACEHOLDER, PRJ_FILE_STATE_PLACEHOLDER,
+        PRJ_FILE_STATE_TOMBSTONE, PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_PLACEHOLDER_INFO,
+        PRJ_PLACEHOLDER_VERSION_INFO, PRJ_UPDATE_ALLOW_DIRTY_DATA,
+        PRJ_UPDATE_ALLOW_DIRTY_METADATA, PRJ_UPDATE_ALLOW_READ_ONLY, PRJ_UPDATE_ALLOW_TOMBSTONE,
+        PRJ_UPDATE_FAILURE_CAUSE_DIRTY_DATA, PRJ_UPDATE_FAILURE_CAUSE_DIRTY_METADATA,
+        PRJ_UPDATE_FAILURE_CAUSE_NONE, PRJ_UPDATE_FAILURE_CAUSE_READ_ONLY,
+        PRJ_UPDATE_FAILURE_CAUSE_TOMBSTONE, PRJ_UPDATE_FAILURE_CAUSES, PRJ_UPDATE_NONE,
+        PRJ_UPDATE_TYPES, PRJ_VIRTUALIZATION_INSTANCE_INFO,
     },
 };
 
 use super::error::{
-    E_FAIL, ERROR_INVALID_PARAMETER, ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
+    E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INVALID_PARAMETER,
+    ERROR_OPERATION_ABORTED, HResult, ProjectedFsError, Result,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,9 +117,128 @@ impl PlaceholderVersion {
 pub(crate) struct FileState(PRJ_FILE_STATE);
 
 impl FileState {
-    pub(crate) const fn bits(self) -> PRJ_FILE_STATE {
-        self.0
+    const KNOWN_MASK: PRJ_FILE_STATE = PRJ_FILE_STATE_PLACEHOLDER
+        | PRJ_FILE_STATE_HYDRATED_PLACEHOLDER
+        | PRJ_FILE_STATE_DIRTY_PLACEHOLDER
+        | PRJ_FILE_STATE_FULL
+        | PRJ_FILE_STATE_TOMBSTONE;
+
+    fn from_raw(value: PRJ_FILE_STATE) -> Result<Self> {
+        if value & !Self::KNOWN_MASK != 0 {
+            return Err(ProjectedFsError::InvalidNativeState {
+                operation: "PrjGetOnDiskFileState",
+                detail: "returned file-state bits outside the pinned ProjectedFSLib surface",
+            });
+        }
+
+        let exclusive = value & (PRJ_FILE_STATE_FULL | PRJ_FILE_STATE_TOMBSTONE);
+        if exclusive != 0 && value != PRJ_FILE_STATE_FULL && value != PRJ_FILE_STATE_TOMBSTONE {
+            return Err(ProjectedFsError::InvalidNativeState {
+                operation: "PrjGetOnDiskFileState",
+                detail: "returned FULL or TOMBSTONE combined with another file-state bit",
+            });
+        }
+
+        Ok(Self(value))
     }
+
+    pub(crate) const fn is_placeholder(self) -> bool {
+        self.0 & PRJ_FILE_STATE_PLACEHOLDER != 0
+    }
+
+    pub(crate) const fn is_hydrated_placeholder(self) -> bool {
+        self.0 & PRJ_FILE_STATE_HYDRATED_PLACEHOLDER != 0
+    }
+
+    pub(crate) const fn is_dirty_placeholder(self) -> bool {
+        self.0 & PRJ_FILE_STATE_DIRTY_PLACEHOLDER != 0
+    }
+
+    pub(crate) const fn is_full(self) -> bool {
+        self.0 & PRJ_FILE_STATE_FULL != 0
+    }
+
+    pub(crate) const fn is_tombstone(self) -> bool {
+        self.0 & PRJ_FILE_STATE_TOMBSTONE != 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct UpdateFlags(PRJ_UPDATE_TYPES);
+
+impl UpdateFlags {
+    pub(crate) const fn new(
+        allow_dirty_metadata: bool,
+        allow_dirty_data: bool,
+        allow_tombstone: bool,
+        allow_read_only: bool,
+    ) -> Self {
+        let mut value = PRJ_UPDATE_NONE;
+        if allow_dirty_metadata {
+            value |= PRJ_UPDATE_ALLOW_DIRTY_METADATA;
+        }
+        if allow_dirty_data {
+            value |= PRJ_UPDATE_ALLOW_DIRTY_DATA;
+        }
+        if allow_tombstone {
+            value |= PRJ_UPDATE_ALLOW_TOMBSTONE;
+        }
+        if allow_read_only {
+            value |= PRJ_UPDATE_ALLOW_READ_ONLY;
+        }
+        Self(value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct UpdateFailureCauses(PRJ_UPDATE_FAILURE_CAUSES);
+
+impl UpdateFailureCauses {
+    const KNOWN_MASK: PRJ_UPDATE_FAILURE_CAUSES = PRJ_UPDATE_FAILURE_CAUSE_DIRTY_METADATA
+        | PRJ_UPDATE_FAILURE_CAUSE_DIRTY_DATA
+        | PRJ_UPDATE_FAILURE_CAUSE_TOMBSTONE
+        | PRJ_UPDATE_FAILURE_CAUSE_READ_ONLY;
+
+    fn from_blocked_raw(
+        operation: &'static str,
+        value: PRJ_UPDATE_FAILURE_CAUSES,
+    ) -> Result<Self> {
+        if value == PRJ_UPDATE_FAILURE_CAUSE_NONE {
+            return Err(ProjectedFsError::InvalidNativeState {
+                operation,
+                detail: "state-blocked mutation returned no failure cause",
+            });
+        }
+        if value & !Self::KNOWN_MASK != 0 {
+            return Err(ProjectedFsError::InvalidNativeState {
+                operation,
+                detail: "returned update-failure bits outside the pinned ProjectedFSLib surface",
+            });
+        }
+        Ok(Self(value))
+    }
+
+    pub(crate) const fn dirty_metadata(self) -> bool {
+        self.0 & PRJ_UPDATE_FAILURE_CAUSE_DIRTY_METADATA != 0
+    }
+
+    pub(crate) const fn dirty_data(self) -> bool {
+        self.0 & PRJ_UPDATE_FAILURE_CAUSE_DIRTY_DATA != 0
+    }
+
+    pub(crate) const fn tombstone(self) -> bool {
+        self.0 & PRJ_UPDATE_FAILURE_CAUSE_TOMBSTONE != 0
+    }
+
+    pub(crate) const fn read_only(self) -> bool {
+        self.0 & PRJ_UPDATE_FAILURE_CAUSE_READ_ONLY != 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CachedItemMutationResult {
+    Applied,
+    Blocked(UpdateFailureCauses),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,6 +302,53 @@ impl VirtualizationContextRef {
             },
             hresult,
         )
+    }
+
+    pub(crate) fn update_file_if_needed(
+        self,
+        destination_path: &OsStr,
+        file_basic_info: FileBasicInfo,
+        version: &PlaceholderVersion,
+        flags: UpdateFlags,
+    ) -> Result<CachedItemMutationResult> {
+        let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        let destination = WideInput::from_os_str(destination_path, "destination_path")?;
+        let placeholder_info = build_placeholder_info(file_basic_info, version);
+        let mut failure_reason = PRJ_UPDATE_FAILURE_CAUSE_NONE;
+        let hresult = unsafe {
+            PrjUpdateFileIfNeeded(
+                context,
+                destination.as_ptr(),
+                &placeholder_info,
+                size_of::<PRJ_PLACEHOLDER_INFO>() as u32,
+                flags.0,
+                &mut failure_reason,
+            )
+        };
+        classify_cached_item_mutation(
+            "PrjUpdateFileIfNeeded",
+            hresult,
+            failure_reason,
+        )
+    }
+
+    pub(crate) fn delete_file(
+        self,
+        destination_path: &OsStr,
+        flags: UpdateFlags,
+    ) -> Result<CachedItemMutationResult> {
+        let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+        let destination = WideInput::from_os_str(destination_path, "destination_path")?;
+        let mut failure_reason = PRJ_UPDATE_FAILURE_CAUSE_NONE;
+        let hresult = unsafe {
+            PrjDeleteFile(
+                context,
+                destination.as_ptr(),
+                flags.0,
+                &mut failure_reason,
+            )
+        };
+        classify_cached_item_mutation("PrjDeleteFile", hresult, failure_reason)
     }
 
     pub(crate) fn allocate_aligned_buffer(self, length: u32) -> Result<AlignedBuffer> {
@@ -629,12 +803,38 @@ pub(crate) fn mark_directory_as_placeholder(
     ProjectedFsError::from_hresult("PrjMarkDirectoryAsPlaceholder", hresult)
 }
 
+fn classify_cached_item_mutation(
+    operation: &'static str,
+    hresult: i32,
+    failure_reason: PRJ_UPDATE_FAILURE_CAUSES,
+) -> Result<CachedItemMutationResult> {
+    let result = HResult::new(hresult);
+    if !result.is_failure() {
+        if failure_reason != PRJ_UPDATE_FAILURE_CAUSE_NONE {
+            return Err(ProjectedFsError::InvalidNativeState {
+                operation,
+                detail: "successful mutation returned a non-zero failure cause",
+            });
+        }
+        return Ok(CachedItemMutationResult::Applied);
+    }
+
+    if result == HResult::from_win32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION) {
+        return Ok(CachedItemMutationResult::Blocked(
+            UpdateFailureCauses::from_blocked_raw(operation, failure_reason)?,
+        ));
+    }
+
+    ProjectedFsError::from_hresult(operation, hresult)?;
+    unreachable!("failure HRESULT must have returned an error");
+}
+
 pub(crate) fn get_on_disk_file_state(path: &Path) -> Result<FileState> {
     let path = WideInput::from_path(path, "path")?;
     let mut state: PRJ_FILE_STATE = 0;
     let hresult = unsafe { PrjGetOnDiskFileState(path.as_ptr(), &mut state) };
     ProjectedFsError::from_hresult("PrjGetOnDiskFileState", hresult)?;
-    Ok(FileState(state))
+    FileState::from_raw(state)
 }
 
 pub(crate) fn compare_file_names(left: &OsStr, right: &OsStr) -> Result<Ordering> {
@@ -877,6 +1077,72 @@ mod tests {
         let id = VirtualizationInstanceId::from_u128(value);
         assert_eq!(id.as_u128(), value);
         assert_eq!(VirtualizationInstanceId::from_guid(id.to_guid()), id);
+    }
+
+    #[test]
+    fn file_state_rejects_unknown_or_contradictory_bits() {
+        assert!(FileState::from_raw(PRJ_FILE_STATE_PLACEHOLDER | 0x20).is_err());
+        assert!(FileState::from_raw(PRJ_FILE_STATE_FULL | PRJ_FILE_STATE_PLACEHOLDER).is_err());
+        assert!(
+            FileState::from_raw(PRJ_FILE_STATE_TOMBSTONE | PRJ_FILE_STATE_DIRTY_PLACEHOLDER)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn file_state_preserves_placeholder_flags() {
+        let state = FileState::from_raw(
+            PRJ_FILE_STATE_PLACEHOLDER
+                | PRJ_FILE_STATE_HYDRATED_PLACEHOLDER
+                | PRJ_FILE_STATE_DIRTY_PLACEHOLDER,
+        )
+        .expect("state");
+        assert!(state.is_placeholder());
+        assert!(state.is_hydrated_placeholder());
+        assert!(state.is_dirty_placeholder());
+        assert!(!state.is_full());
+        assert!(!state.is_tombstone());
+    }
+
+    #[test]
+    fn update_flags_are_opt_in() {
+        assert_eq!(UpdateFlags::default().0, PRJ_UPDATE_NONE);
+        assert_eq!(
+            UpdateFlags::new(true, true, true, true).0,
+            PRJ_UPDATE_ALLOW_DIRTY_METADATA
+                | PRJ_UPDATE_ALLOW_DIRTY_DATA
+                | PRJ_UPDATE_ALLOW_TOMBSTONE
+                | PRJ_UPDATE_ALLOW_READ_ONLY
+        );
+    }
+
+    #[test]
+    fn state_blocked_hresult_returns_structured_causes() {
+        let result = classify_cached_item_mutation(
+            "PrjDeleteFile",
+            HResult::from_win32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION).value(),
+            PRJ_UPDATE_FAILURE_CAUSE_DIRTY_DATA | PRJ_UPDATE_FAILURE_CAUSE_READ_ONLY,
+        )
+        .expect("classified");
+        let CachedItemMutationResult::Blocked(causes) = result else {
+            panic!("expected blocked mutation");
+        };
+        assert!(causes.dirty_data());
+        assert!(causes.read_only());
+        assert!(!causes.dirty_metadata());
+        assert!(!causes.tombstone());
+    }
+
+    #[test]
+    fn state_blocked_hresult_requires_a_known_failure_cause() {
+        assert!(
+            classify_cached_item_mutation(
+                "PrjUpdateFileIfNeeded",
+                HResult::from_win32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION).value(),
+                PRJ_UPDATE_FAILURE_CAUSE_NONE,
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -305,6 +305,16 @@ Hydration does not impose a package-wide chunk-size policy in this phase. A call
 
 The hydration core does not define a backing-store trait and does not perform local-file or JavaScript reads. Those remain tasks 5.1-5.3. Its responsibility ends at producing valid write chunks, allocating the ProjectedFSLib-required aligned buffer for a chunk, and submitting that filled buffer to the correct data stream.
 
+### 16. Phase 9 on-disk state and cached-item mutation
+
+`native/src/namespace/state.rs` owns interpretation of cached-item state and the package's mutation policy. `native/src/windows/projfs.rs` remains the only layer that knows `PRJ_FILE_STATE`, `PRJ_UPDATE_TYPES`, `PRJ_UPDATE_FAILURE_CAUSES`, `PrjUpdateFileIfNeeded`, or `PrjDeleteFile`. Upper layers receive booleans and structured results rather than raw ProjectedFSLib flags.
+
+State inspection uses `PrjGetOnDiskFileState` and validates its result against the pinned SDK surface. Unknown bits fail closed. The SDK contract states that `FULL` and `TOMBSTONE` are exclusive states, so either one appearing with another state bit is treated as invalid native state rather than normalized. The state module does not issue state queries implicitly while holding provider/backing locks: Microsoft documents that `PrjGetOnDiskFileState` may itself cause provider callbacks and can therefore deadlock a provider that queries it from the wrong lock context.
+
+Cached-item mutation is non-destructive by default. `UpdatePolicy::new()` maps to `PRJ_UPDATE_NONE`; dirty metadata, dirty data/full files, tombstones, and DOS read-only items are allowed only when the caller opts into the matching allowance. If ProjectedFSLib returns `ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION`, the Windows adapter validates and preserves the `PRJ_UPDATE_FAILURE_CAUSES` bitset and the namespace layer returns those blockers as a normal structured mutation result. Other failing HRESULTs remain native errors. A successful mutation accompanied by a non-zero failure cause, or a state-blocked result with no recognized cause, is treated as invalid native state.
+
+`PrjUpdateFileIfNeeded` accepts `PRJ_PLACEHOLDER_INFO` but no `PRJ_EXTENDED_INFO`. Consequently a cached update containing symlink extended information is rejected before the native call rather than silently discarding the target. Changing such extended information requires the item to become virtual again and to be recreated through the placeholder path; the state module does not invent an SDK operation that does not exist. `PrjDeleteFile` affects only the cached local item. Whether the same path continues to exist in a backing store remains the responsibility of the later backing implementation.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
@@ -322,4 +332,8 @@ This is a new repository, so there is no in-repository migration. After the stan
 - ProjectedFSLib API reference: https://learn.microsoft.com/en-us/windows/win32/api/_projfs/
 - `PRJ_GET_FILE_DATA_CB`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nc-projectedfslib-prj_get_file_data_cb
 - `PrjWriteFileData`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjwritefiledata
+- `PrjGetOnDiskFileState`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjgetondiskfilestate
+- `PrjUpdateFileIfNeeded`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjupdatefileifneeded
+- `PrjDeleteFile`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/nf-projectedfslib-prjdeletefile
+- `PRJ_UPDATE_TYPES`: https://learn.microsoft.com/en-us/windows/win32/api/projectedfslib/ne-projectedfslib-prj_update_types
 - ProjFS file-system operation notifications: https://learn.microsoft.com/en-us/windows/win32/projfs/file-system-operation-notifications

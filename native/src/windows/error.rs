@@ -7,6 +7,7 @@ pub(crate) const ERROR_PATH_NOT_FOUND: u32 = 3;
 pub(crate) const ERROR_ACCESS_DENIED: u32 = 5;
 pub(crate) const ERROR_INVALID_PARAMETER: u32 = 87;
 pub(crate) const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+pub(crate) const ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION: u32 = 385;
 pub(crate) const ERROR_OPERATION_ABORTED: u32 = 995;
 pub(crate) const ERROR_IO_PENDING: u32 = 997;
 

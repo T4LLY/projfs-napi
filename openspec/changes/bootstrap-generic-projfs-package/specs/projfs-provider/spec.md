@@ -145,3 +145,47 @@ The native provider core SHALL create placeholders from domain-neutral basic met
 
 - **WHEN** symbolic-link target data contains an interior NUL code unit
 - **THEN** the provider core SHALL reject it before calling ProjectedFSLib
+
+### Requirement: On-disk state and cached-item mutation preserve ProjFS safeguards
+
+The native provider core SHALL expose ProjFS on-disk state as domain-neutral values and SHALL preserve the destructive-update safeguards of `PrjUpdateFileIfNeeded` and `PrjDeleteFile`. Dirty metadata, dirty data/full-file state, tombstones, and read-only items MUST NOT be overwritten or removed unless the caller explicitly opts into the corresponding allowance.
+
+#### Scenario: Cached item state is inspected
+
+- **WHEN** the package inspects an existing projected file or directory with `PrjGetOnDiskFileState`
+- **THEN** placeholder, hydrated-placeholder, dirty-placeholder, full, and tombstone state SHALL be represented without exposing `PRJ_FILE_STATE` to upper layers
+
+#### Scenario: Pinned SDK cannot represent returned state
+
+- **WHEN** ProjectedFSLib returns file-state bits outside the package's pinned SDK surface or returns `FULL`/`TOMBSTONE` in a combination forbidden by the SDK contract
+- **THEN** the native boundary SHALL fail closed instead of silently discarding or reinterpreting those bits
+
+#### Scenario: Mutation is safe by default
+
+- **WHEN** a cached-item update or delete is requested without explicit mutation allowances
+- **THEN** the package SHALL pass `PRJ_UPDATE_NONE` semantics and SHALL NOT opt into replacement of dirty metadata, dirty data, tombstones, or read-only items
+
+#### Scenario: ProjFS blocks a destructive mutation
+
+- **WHEN** `PrjUpdateFileIfNeeded` or `PrjDeleteFile` returns `HRESULT_FROM_WIN32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION)` because the requested allowances do not cover the current cached-item state
+- **THEN** the package SHALL return structured blockers for dirty metadata, dirty data, tombstone, and read-only causes rather than collapsing the result into an unspecified native error
+
+#### Scenario: Caller explicitly permits a protected state
+
+- **WHEN** a caller explicitly enables one or more mutation allowances
+- **THEN** the package SHALL map only those requested allowances to the corresponding `PRJ_UPDATE_TYPES` flags
+
+#### Scenario: Cached placeholder metadata is updated
+
+- **WHEN** a regular cached placeholder is updated with new basic metadata and placeholder version identifiers
+- **THEN** the package SHALL call `PrjUpdateFileIfNeeded` with the exact metadata, identifiers, and caller-selected allowances
+
+#### Scenario: Extended placeholder information would be lost by update
+
+- **WHEN** an update value contains symbolic-link extended information
+- **THEN** the package SHALL reject that update before calling `PrjUpdateFileIfNeeded` because the pinned SDK update function has no extended-information parameter
+
+#### Scenario: Cached item is deleted from the local projection
+
+- **WHEN** a non-virtual cached item is deleted through the provider state API
+- **THEN** the package SHALL use `PrjDeleteFile` with the caller-selected allowances and SHALL leave backing-store ownership outside the state module
