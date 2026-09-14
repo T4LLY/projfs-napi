@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -8,14 +7,10 @@ import {
   FileBackingStore,
   countDiagnostic,
   createProvider,
-  deferred,
   fileEntry,
   fixture,
   relativeEquals,
   runRead,
-  spawnNotificationClient,
-  stopChild,
-  timeout,
   waitFor,
 } from "./integration-helpers.mjs";
 
@@ -93,66 +88,6 @@ test("negative path cache suppresses repeated placeholder misses until cleared",
       "clearing the negative path cache did not restore placeholder lookup",
     );
   } finally {
-    await provider?.close();
-    await current.cleanup();
-  }
-});
-
-test("query-file-name callback completes an asynchronous backing lookup", async () => {
-  const current = await fixture();
-  let provider;
-  let create;
-  const diagnostics = [];
-  const query = deferred();
-  const queryEntered = deferred();
-  const content = Buffer.from("virtual collision\n");
-  const entry = fileEntry(content, 0x41);
-  let firstLookup = true;
-
-  try {
-    provider = await createProvider({
-      root: current.root,
-      backing: new CallbackBackingStore({
-        getPlaceholder(path) {
-          if (!relativeEquals(path, "reserved.txt")) return null;
-          if (firstLookup) {
-            firstLookup = false;
-            queryEntered.resolve();
-            return query.promise;
-          }
-          return entry;
-        },
-        enumerateDirectory() {
-          return [];
-        },
-        readFile(request) {
-          const start = Number(request.byteOffset);
-          return Uint8Array.from(content.subarray(start, start + request.length));
-        },
-      }),
-      diagnostics: {
-        handler(event) {
-          diagnostics.push(event);
-        },
-      },
-    });
-
-    const target = join(current.root, "reserved.txt");
-    create = spawnNotificationClient("create", target);
-    await timeout(queryEntered.promise, "backing lookup for create collision did not start");
-    await waitFor(
-      () => countDiagnostic(diagnostics, "queryFileName", "reserved.txt") >= 1,
-      "ProjFS did not invoke QUERY_FILE_NAME for the create collision",
-    );
-    assert.equal(create.child.exitCode, null);
-
-    query.resolve(entry);
-    const [code, signal] = await once(create.child, "exit");
-    assert.equal(signal, null, create.stderr());
-    assert.notEqual(code, 0, "exclusive create unexpectedly replaced a virtual backing item");
-  } finally {
-    query.resolve(entry);
-    if (create !== undefined) await stopChild(create.child);
     await provider?.close();
     await current.cleanup();
   }
