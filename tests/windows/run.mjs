@@ -7,6 +7,11 @@ import { fileURLToPath } from "node:url";
 const testsDirectory = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(testsDirectory, "../..");
 const measureFileBacking = process.argv.includes("--measure-file-backing");
+const measureCallbackDuplicates = process.argv.includes("--measure-callback-duplicates");
+
+if (measureFileBacking && measureCallbackDuplicates) {
+  throw new Error("select only one Windows measurement mode");
+}
 
 if (process.platform !== "win32") {
   console.log("ProjFS Windows integration tests require Windows; skipping on this platform.");
@@ -40,7 +45,9 @@ if (process.platform !== "win32") {
 
     const tests = measureFileBacking
       ? [join(testsDirectory, "file-backing-contention.measure.mjs")]
-      : (await readdir(testsDirectory))
+      : measureCallbackDuplicates
+        ? [join(testsDirectory, "callback-duplicate-enumeration.measure.mjs")]
+        : (await readdir(testsDirectory))
         .filter((name) => name.endsWith(".integration.test.mjs"))
         .map((name) => join(testsDirectory, name));
     if (tests.length === 0) {

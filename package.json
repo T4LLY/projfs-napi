@@ -10,7 +10,8 @@
     "native:build": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform --release",
     "native:build:debug": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform",
     "test:windows": "node tests/windows/run.mjs",
-    "measure:windows:file-backing": "node tests/windows/run.mjs --measure-file-backing"
+    "measure:windows:file-backing": "node tests/windows/run.mjs --measure-file-backing",
+    "measure:windows:callback-duplicates": "node tests/windows/run.mjs --measure-callback-duplicates"
   },
   "napi": {
     "binaryName": "projfs_native"
