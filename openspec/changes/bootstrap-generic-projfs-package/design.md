@@ -181,6 +181,8 @@ If a module begins accumulating responsibilities from another listed area, split
 
 This avoids an ambiguous claim of perpetual support for future Windows APIs while preventing silent omission of APIs in the SDK the package actually targets.
 
+Conformance and behavioral verification have separate responsibilities. The conformance suite verifies the pinned SDK inventory, explicit mapping-or-gap status, private bridge-version synchronization, and that the executable verification suites remain wired. It MUST NOT treat literal implementation-source matches as proof that runtime behavior exists. Native invariants belong in Rust unit tests, real ProjectedFSLib behavior belongs in the Windows integration suite, and public TypeScript/examples belong under strict typecheck. Static source inspection is reserved for declarative values that cannot be exercised portably at conformance time, such as the exact dependency pin and the private bridge-version declarations.
+
 ### 8. Phase 1 public API boundary
 
 The package exposes one public provider handle per virtualization root. The public boundary is intentionally small; feature-specific operations are added by the later capability specifications without leaking Win32 callback structures into the API.
