@@ -533,7 +533,7 @@ impl HydrationRuntime {
             write_alignment,
         )
         .map_err(|_| HResult::from_win32(ERROR_INVALID_PARAMETER))?;
-        let max_write_length = length.max(write_alignment);
+        let max_write_length = self.backing.max_file_read_length().max(write_alignment);
         let chunks = plan
             .chunks(max_write_length)
             .map_err(|_| HResult::from_win32(ERROR_INVALID_PARAMETER))?
@@ -547,7 +547,6 @@ impl HydrationRuntime {
             data_stream_id,
             path,
             chunks,
-            ready: Vec::new(),
         })
     }
 }
@@ -561,7 +560,6 @@ struct HydrationOperation {
     data_stream_id: GuidValue,
     path: OsString,
     chunks: VecDeque<HydrationChunk>,
-    ready: Vec<(HydrationChunk, FileData)>,
 }
 
 impl HydrationOperation {
@@ -615,7 +613,7 @@ impl HydrationOperation {
                 return;
             }
             let Some(chunk) = self.chunks.pop_front() else {
-                self.complete_ready();
+                let _ = self.runtime.commands.complete(self.request_id, HResult::new(S_OK));
                 return;
             };
             let continuation = self.clone();
@@ -626,13 +624,18 @@ impl HydrationOperation {
                 FileReadRequest::new(self.path.clone(), chunk.byte_offset(), chunk.length()),
                 completion,
             ) {
-                BackingDispatch::Complete(result) => match validate_file_data(chunk, result) {
-                    Ok(data) => self.ready.push((chunk, data)),
-                    Err(error) => {
-                        let _ = self.runtime.commands.complete(self.request_id, error);
+                BackingDispatch::Complete(result) => {
+                    let data = match validate_file_data(chunk, result) {
+                        Ok(data) => data,
+                        Err(error) => {
+                            let _ = self.runtime.commands.complete(self.request_id, error);
+                            return;
+                        }
+                    };
+                    if !self.write_async_chunk(chunk, &data) {
                         return;
                     }
-                },
+                }
                 BackingDispatch::Pending(retirement) => {
                     self.runtime
                         .commands
@@ -643,34 +646,37 @@ impl HydrationOperation {
         }
     }
 
-    fn finish_chunk_async(mut self, chunk: HydrationChunk, result: Result<FileData, BackingError>) {
-        match validate_file_data(chunk, result) {
-            Ok(data) => self.ready.push((chunk, data)),
+    fn finish_chunk_async(self, chunk: HydrationChunk, result: Result<FileData, BackingError>) {
+        let data = match validate_file_data(chunk, result) {
+            Ok(data) => data,
             Err(error) => {
                 let _ = self.runtime.commands.complete(self.request_id, error);
                 return;
             }
+        };
+        if !self.write_async_chunk(chunk, &data) {
+            return;
         }
         self.run_async();
     }
 
-    fn complete_ready(self) {
-        let request_id = self.request_id;
-        let data_stream_id = self.data_stream_id;
-        let ready = self.ready;
-        let _ = self.runtime.commands.complete_native(
-            request_id,
-            move |context, command_id| {
-                let mut result = HResult::new(S_OK);
-                for (chunk, data) in &ready {
-                    if let Err(error) = write_file_data(context, data_stream_id, *chunk, data) {
-                        result = error;
-                        break;
-                    }
+    fn write_async_chunk(&self, chunk: HydrationChunk, data: &FileData) -> bool {
+        match self
+            .runtime
+            .commands
+            .with_pending_native(self.request_id, |context| {
+                write_file_data(context, self.data_stream_id, chunk, data)
+            })
+        {
+            None => false,
+            Some((Ok(()), remains_pending)) => remains_pending,
+            Some((Err(error), remains_pending)) => {
+                if remains_pending {
+                    let _ = self.runtime.commands.complete(self.request_id, error);
                 }
-                context.complete_command(command_id, result)
-            },
-        );
+                false
+            }
+        }
     }
 }
 
