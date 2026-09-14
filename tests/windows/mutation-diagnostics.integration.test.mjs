@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -23,9 +23,21 @@ test("cached-item mutation reports dirty metadata, tombstone, and read-only bloc
     for (let index = 0; index < names.length; index += 1) {
       const sourcePath = join(current.backing, `${index}.bin`);
       await writeFile(sourcePath, content);
+      const entry = fileEntry(content, 0x50 + index);
+      if (names[index] === "readonly.txt") {
+        // PRJ_UPDATE_FAILURE_CAUSE_READ_ONLY is specifically defined in terms
+        // of the DOS read-only bit. Put that bit in the placeholder metadata
+        // supplied by the provider instead of calling Node's chmod() after
+        // materialization. On Windows chmod only manipulates writability and
+        // libuv implements that through the read-only attribute; changing the
+        // attribute after ProjFS has created the placeholder also dirties its
+        // cached metadata. That introduces DIRTY_METADATA into a test whose
+        // purpose is to isolate the READ_ONLY failure cause.
+        entry.metadata.fileAttributes |= 0x00000001;
+      }
       entries.push({
         path: names[index],
-        entry: fileEntry(content, 0x50 + index),
+        entry,
         sourcePath,
       });
     }
@@ -74,34 +86,20 @@ test("cached-item mutation reports dirty metadata, tombstone, and read-only bloc
 
     const readOnlyPath = join(current.root, "readonly.txt");
     await readFile(readOnlyPath);
-    await chmod(readOnlyPath, 0o444);
-    try {
-      // ProjectedFSLib documents `failureReason` as a code describing why an
-      // update was blocked, but it does not promise that every simultaneous
-      // PRJ_UPDATE_FAILURE_CAUSE_* condition is ORed into one result. On real
-      // Windows, changing the DOS read-only attribute also makes this
-      // placeholder metadata dirty, and PrjUpdateFileIfNeeded can report
-      // DIRTY_METADATA before READ_ONLY. Permit dirty metadata in this probe
-      // so the test observes the read-only blocker itself instead of relying
-      // on undocumented aggregation/ordering of failure causes.
-      const readOnlyBlocked = await provider.updateCachedItem(
+    const readOnlyBlocked = await provider.updateCachedItem(
+      "readonly.txt",
+      fileEntry(content, 0x65),
+    );
+    assert.equal(readOnlyBlocked.applied, false);
+    assert.equal(readOnlyBlocked.blockers.readOnly, true);
+    assert.deepEqual(
+      await provider.updateCachedItem(
         "readonly.txt",
-        fileEntry(content, 0x65),
-        { allowDirtyMetadata: true },
-      );
-      assert.equal(readOnlyBlocked.applied, false);
-      assert.equal(readOnlyBlocked.blockers.readOnly, true);
-      assert.deepEqual(
-        await provider.updateCachedItem(
-          "readonly.txt",
-          fileEntry(content, 0x66),
-          { allowDirtyMetadata: true, allowReadOnly: true },
-        ),
-        { applied: true },
-      );
-    } finally {
-      await chmod(readOnlyPath, 0o666).catch(() => {});
-    }
+        fileEntry(content, 0x66),
+        { allowReadOnly: true },
+      ),
+      { applied: true },
+    );
   } finally {
     await provider?.close();
     await current.cleanup();
