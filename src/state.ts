@@ -1,4 +1,5 @@
 import { asProjFsError, ProjFsError } from "./errors.js";
+import { requireFullWindowsPath } from "./path-contracts.js";
 import {
   loadNativeBinding,
   type NativeCachedItemMutationResult,
@@ -37,9 +38,7 @@ export type CachedItemMutationResult =
  * JavaScript event loop while ProjectedFSLib may invoke provider callbacks.
  */
 export async function getOnDiskFileState(path: string): Promise<OnDiskState> {
-  if (typeof path !== "string" || path.length === 0) {
-    throw new ProjFsError("invalidArgument", "path must be a non-empty full path");
-  }
+  requireFullWindowsPath(path, "path");
 
   try {
     const state = await loadNativeBinding().getOnDiskFileState(path);
