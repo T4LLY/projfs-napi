@@ -14,6 +14,14 @@ pub(crate) type BackingResult<T> = Result<T, BackingError>;
 /// callback returns `ERROR_IO_PENDING`. The contract deliberately contains no
 /// N-API, JavaScript, Win32 callback, or ProjectedFSLib buffer types.
 pub(crate) trait BackingSource: Send + Sync + 'static {
+    /// Maximum ranged file-read transfer this backing wants the hydration
+    /// runtime to request at once. This is a source-specific tuning boundary,
+    /// not a public API guarantee. The runtime may raise it to satisfy the
+    /// ProjectedFSLib write-alignment requirement.
+    fn max_file_read_length(&self) -> u32 {
+        u32::MAX
+    }
+
     fn get_placeholder(
         &self,
         request: PlaceholderRequest,

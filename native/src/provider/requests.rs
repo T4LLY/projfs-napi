@@ -45,6 +45,7 @@ enum CommandPhase {
     Invoked,
     Registered,
     Pending,
+    NativeAccess,
     Completing,
 }
 
@@ -167,7 +168,7 @@ impl CommandCoordinator {
             };
             if shutting_down
                 || record.cancellation.is_cancelled()
-                || record.phase == CommandPhase::Completing
+                || matches!(record.phase, CommandPhase::NativeAccess | CommandPhase::Completing)
             {
                 drop(state);
                 if let Some(retirement) = retirement {
@@ -181,6 +182,24 @@ impl CommandCoordinator {
         if let Some(previous) = previous {
             previous.retire();
         }
+    }
+
+    /// Temporarily claim a still-pending command for a native operation that
+    /// must happen before the final `PrjCompleteCommand` (for example one
+    /// streamed `PrjWriteFileData` chunk). Cancellation and shutdown cannot
+    /// remove the command or stop the virtualization context while `access` is
+    /// running. The returned boolean is false when cancellation/shutdown won
+    /// during the native access, in which case the caller must stop processing
+    /// without issuing a final completion.
+    pub(crate) fn with_pending_native<T>(
+        &self,
+        request_id: RequestId,
+        access: impl FnOnce(VirtualizationContextRef) -> T,
+    ) -> Option<(T, bool)> {
+        let claim = self.claim_native_access(request_id)?;
+        let result = access(claim.context);
+        let remains_pending = self.finish_native_access(claim);
+        Some((result, remains_pending))
     }
 
     pub(crate) fn complete(&self, request_id: RequestId, result: HResult) -> Result<bool> {
@@ -239,11 +258,9 @@ impl CommandCoordinator {
         }
 
         let mut state = self.lock();
-        while state
-            .commands
-            .values()
-            .any(|record| record.phase == CommandPhase::Completing)
-        {
+        while state.commands.values().any(|record| {
+            matches!(record.phase, CommandPhase::NativeAccess | CommandPhase::Completing)
+        }) {
             state = self.wait(state);
         }
     }
@@ -269,6 +286,68 @@ impl CommandCoordinator {
         for retirement in retirements {
             retirement.retire();
         }
+    }
+
+    fn claim_native_access(&self, request_id: RequestId) -> Option<NativeAccessClaim> {
+        let mut state = self.lock();
+        loop {
+            let command_id = *state.request_to_command.get(&request_id)?;
+            let record = state.commands.get(&command_id)?;
+
+            if record.cancellation.is_cancelled() || state.shutting_down {
+                return None;
+            }
+
+            match record.phase {
+                CommandPhase::Registered => {
+                    state = self.wait(state);
+                }
+                CommandPhase::Pending => {
+                    let record = state
+                        .commands
+                        .get_mut(&command_id)
+                        .expect("request index points to command");
+                    record.phase = CommandPhase::NativeAccess;
+                    // The backing completion that led here already removed its
+                    // adapter-side pending entry. Do not carry that stale
+                    // retirement handle into the next hydration stage.
+                    record.backing_retirement.take();
+                    let context = record.context.expect("async registration stores context");
+                    return Some(NativeAccessClaim {
+                        request_id,
+                        command_id,
+                        context,
+                    });
+                }
+                CommandPhase::NativeAccess | CommandPhase::Completing | CommandPhase::Invoked => {
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn finish_native_access(&self, claim: NativeAccessClaim) -> bool {
+        let mut state = self.lock();
+        let shutting_down = state.shutting_down;
+        let Some(record) = state.commands.get_mut(&claim.command_id) else {
+            return false;
+        };
+        if record.phase != CommandPhase::NativeAccess
+            || record.request_id != Some(claim.request_id)
+        {
+            return false;
+        }
+
+        if shutting_down || record.cancellation.is_cancelled() {
+            state.commands.remove(&claim.command_id);
+            state.request_to_command.remove(&claim.request_id);
+            self.changed.notify_all();
+            return false;
+        }
+
+        record.phase = CommandPhase::Pending;
+        self.changed.notify_all();
+        true
     }
 
     fn claim_completion(&self, request_id: RequestId) -> Option<CompletionClaim> {
@@ -299,7 +378,9 @@ impl CommandCoordinator {
                         context,
                     });
                 }
-                CommandPhase::Completing | CommandPhase::Invoked => return None,
+                CommandPhase::NativeAccess | CommandPhase::Completing | CommandPhase::Invoked => {
+                    return None;
+                }
             }
         }
     }
@@ -339,9 +420,11 @@ impl CommandCoordinator {
                     state.request_to_command.remove(&request_id);
                 }
             }
-            // A Completing command already owns the one allowed PrjCompleteCommand
-            // call. Cancellation is still recorded for cooperative work, but it
-            // cannot steal completion ownership.
+            // NativeAccess owns a short-lived call such as PrjWriteFileData;
+            // its release path observes cancellation and retires the command.
+            // Completing already owns the one allowed PrjCompleteCommand call.
+            // Cancellation is still recorded for cooperative work, but cannot
+            // invalidate either native call while it is in flight.
             self.changed.notify_all();
             retirement
         };
@@ -426,6 +509,13 @@ impl CommandCallbacks for CommandCoordinator {
     fn cancel_command(&self, command_id: i32) {
         self.cancel_command_inner(command_id);
     }
+}
+
+#[derive(Clone, Copy)]
+struct NativeAccessClaim {
+    request_id: RequestId,
+    command_id: i32,
+    context: VirtualizationContextRef,
 }
 
 #[derive(Clone, Copy)]
@@ -609,6 +699,79 @@ mod tests {
         assert!(coordinator.claim_completion(command.request_id()).is_none());
     }
 
+
+    #[test]
+    fn cancellation_during_native_access_retires_without_final_completion() {
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 32);
+        let command = coordinator.register_async(fake_data(32)).expect("register");
+        CommandCallbacks::callback_finished(
+            &coordinator,
+            32,
+            HResult::from_win32(ERROR_IO_PENDING),
+        );
+
+        let outcome = coordinator
+            .with_pending_native(command.request_id(), |_context| {
+                CommandCallbacks::cancel_command(&coordinator, 32);
+                7_u32
+            })
+            .expect("native access owns pending command");
+
+        assert_eq!(outcome, (7, false));
+        assert!(command.cancellation().is_cancelled());
+        assert!(coordinator.claim_completion(command.request_id()).is_none());
+    }
+
+    #[test]
+    fn shutdown_waits_for_in_flight_native_access() {
+        use std::{
+            sync::{Arc, mpsc},
+            thread,
+            time::Duration,
+        };
+
+        let coordinator = Arc::new(CommandCoordinator::default());
+        started(coordinator.as_ref(), 33);
+        let command = coordinator.register_async(fake_data(33)).expect("register");
+        CommandCallbacks::callback_finished(
+            coordinator.as_ref(),
+            33,
+            HResult::from_win32(ERROR_IO_PENDING),
+        );
+
+        let (access_entered_tx, access_entered_rx) = mpsc::channel();
+        let (release_access_tx, release_access_rx) = mpsc::channel();
+        let access_coordinator = coordinator.clone();
+        let request_id = command.request_id();
+        let access_thread = thread::spawn(move || {
+            access_coordinator
+                .with_pending_native(request_id, |_context| {
+                    access_entered_tx.send(()).expect("announce native access");
+                    release_access_rx.recv().expect("release native access");
+                })
+                .expect("native access owns pending command")
+        });
+
+        access_entered_rx.recv().expect("native access started");
+        let (shutdown_done_tx, shutdown_done_rx) = mpsc::channel();
+        let shutdown_coordinator = coordinator.clone();
+        let shutdown_thread = thread::spawn(move || {
+            shutdown_coordinator.begin_shutdown();
+            shutdown_done_tx.send(()).expect("announce shutdown");
+        });
+
+        assert!(shutdown_done_rx
+            .recv_timeout(Duration::from_millis(20))
+            .is_err());
+        release_access_tx.send(()).expect("release access");
+        assert_eq!(access_thread.join().expect("access thread"), ((), false));
+        shutdown_done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("shutdown waits only until native access exits");
+        shutdown_thread.join().expect("shutdown thread");
+        coordinator.finish_shutdown();
+    }
 
     #[test]
     fn duplicate_async_registration_cannot_create_a_second_owner() {

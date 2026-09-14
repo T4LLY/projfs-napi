@@ -52,6 +52,12 @@ type EnumerationCallback = ThreadsafeFunction<
 type FileReadCallback =
     ThreadsafeFunction<NativeFileReadRequest, (), NativeFileReadRequest, Status, false>;
 
+// Keep host-backed hydration bounded even when ProjFS requests a very large
+// range. Microsoft's Projected File System sample demonstrates 1 MiB
+// PrjWriteFileData transfers for this exact split-range pattern. This remains
+// a private adapter tuning value rather than a public callback-size contract.
+const CALLBACK_FILE_READ_MAX_LENGTH: u32 = 1024 * 1024;
+
 /// Private N-API handle consumed by the TypeScript callback-backing adapter.
 ///
 /// ProjFS worker threads enqueue owned request values through napi-rs
@@ -358,6 +364,10 @@ impl CallbackBacking {
 }
 
 impl BackingSource for CallbackBacking {
+    fn max_file_read_length(&self) -> u32 {
+        CALLBACK_FILE_READ_MAX_LENGTH
+    }
+
     fn get_placeholder(
         &self,
         request: PlaceholderRequest,
