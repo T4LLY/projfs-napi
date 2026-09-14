@@ -3,9 +3,12 @@ use std::{
     sync::{Condvar, Mutex, MutexGuard},
 };
 
-use crate::windows::{
-    CallbackData, CommandCallbacks, ERROR_INVALID_PARAMETER,
-    ERROR_IO_PENDING, HResult, Result, VirtualizationContextRef,
+use crate::{
+    backing::BackingRetirement,
+    windows::{
+        CallbackData, CommandCallbacks, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, HResult, Result,
+        VirtualizationContextRef,
+    },
 };
 
 use super::cancellation::CancellationToken;
@@ -45,12 +48,13 @@ enum CommandPhase {
     Completing,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct CommandRecord {
     phase: CommandPhase,
     request_id: Option<RequestId>,
     context: Option<VirtualizationContextRef>,
     cancellation: CancellationToken,
+    backing_retirement: Option<BackingRetirement>,
 }
 
 impl CommandRecord {
@@ -60,6 +64,7 @@ impl CommandRecord {
             request_id: None,
             context: None,
             cancellation: CancellationToken::default(),
+            backing_retirement: None,
         }
     }
 }
@@ -137,6 +142,47 @@ impl CommandCoordinator {
         })
     }
 
+    pub(crate) fn replace_backing_retirement(
+        &self,
+        request_id: RequestId,
+        retirement: Option<BackingRetirement>,
+    ) {
+        let mut retirement = retirement;
+        let previous = {
+            let mut state = self.lock();
+            let Some(command_id) = state.request_to_command.get(&request_id).copied() else {
+                drop(state);
+                if let Some(retirement) = retirement {
+                    retirement.retire();
+                }
+                return;
+            };
+            let shutting_down = state.shutting_down;
+            let Some(record) = state.commands.get_mut(&command_id) else {
+                drop(state);
+                if let Some(retirement) = retirement {
+                    retirement.retire();
+                }
+                return;
+            };
+            if shutting_down
+                || record.cancellation.is_cancelled()
+                || record.phase == CommandPhase::Completing
+            {
+                drop(state);
+                if let Some(retirement) = retirement {
+                    retirement.retire();
+                }
+                return;
+            }
+            std::mem::replace(&mut record.backing_retirement, retirement.take())
+        };
+
+        if let Some(previous) = previous {
+            previous.retire();
+        }
+    }
+
     pub(crate) fn complete(&self, request_id: RequestId, result: HResult) -> Result<bool> {
         self.complete_native(request_id, |context, command_id| {
             context.complete_command(command_id, result)
@@ -161,25 +207,38 @@ impl CommandCoordinator {
     }
 
     pub(crate) fn begin_shutdown(&self) {
-        let mut state = self.lock();
-        state.shutting_down = true;
+        let retirements = {
+            let mut state = self.lock();
+            state.shutting_down = true;
 
-        let pending: Vec<(i32, Option<RequestId>)> = state
-            .commands
-            .iter_mut()
-            .filter_map(|(&command_id, record)| {
-                record.cancellation.cancel();
-                (record.phase == CommandPhase::Pending).then_some((command_id, record.request_id))
-            })
-            .collect();
-        for (command_id, request_id) in pending {
-            state.commands.remove(&command_id);
-            if let Some(request_id) = request_id {
-                state.request_to_command.remove(&request_id);
+            let mut retirements = Vec::new();
+            let pending: Vec<(i32, Option<RequestId>)> = state
+                .commands
+                .iter_mut()
+                .filter_map(|(&command_id, record)| {
+                    record.cancellation.cancel();
+                    if let Some(retirement) = record.backing_retirement.take() {
+                        retirements.push(retirement);
+                    }
+                    (record.phase == CommandPhase::Pending)
+                        .then_some((command_id, record.request_id))
+                })
+                .collect();
+            for (command_id, request_id) in pending {
+                state.commands.remove(&command_id);
+                if let Some(request_id) = request_id {
+                    state.request_to_command.remove(&request_id);
+                }
             }
-        }
-        self.changed.notify_all();
+            self.changed.notify_all();
+            retirements
+        };
 
+        for retirement in retirements {
+            retirement.retire();
+        }
+
+        let mut state = self.lock();
         while state
             .commands
             .values()
@@ -190,14 +249,26 @@ impl CommandCoordinator {
     }
 
     pub(crate) fn finish_shutdown(&self) {
-        let mut state = self.lock();
-        for record in state.commands.values() {
-            record.cancellation.cancel();
+        let retirements = {
+            let mut state = self.lock();
+            let retirements = state
+                .commands
+                .values_mut()
+                .filter_map(|record| {
+                    record.cancellation.cancel();
+                    record.backing_retirement.take()
+                })
+                .collect::<Vec<_>>();
+            state.commands.clear();
+            state.request_to_command.clear();
+            state.early_cancellations.clear();
+            self.changed.notify_all();
+            retirements
+        };
+
+        for retirement in retirements {
+            retirement.retire();
         }
-        state.commands.clear();
-        state.request_to_command.clear();
-        state.early_cancellations.clear();
-        self.changed.notify_all();
     }
 
     fn claim_completion(&self, request_id: RequestId) -> Option<CompletionClaim> {
@@ -220,6 +291,7 @@ impl CommandCoordinator {
                         .get_mut(&command_id)
                         .expect("request index points to command");
                     record.phase = CommandPhase::Completing;
+                    record.backing_retirement.take();
                     let context = record.context.expect("async registration stores context");
                     return Some(CompletionClaim {
                         request_id,
@@ -249,26 +321,34 @@ impl CommandCoordinator {
     }
 
     fn cancel_command_inner(&self, command_id: i32) {
-        let mut state = self.lock();
-        let Some(record) = state.commands.get_mut(&command_id) else {
-            if !state.shutting_down {
-                state.early_cancellations.insert(command_id);
-            }
-            return;
-        };
-        record.cancellation.cancel();
+        let retirement = {
+            let mut state = self.lock();
+            let Some(record) = state.commands.get_mut(&command_id) else {
+                if !state.shutting_down {
+                    state.early_cancellations.insert(command_id);
+                }
+                return;
+            };
+            record.cancellation.cancel();
+            let retirement = record.backing_retirement.take();
 
-        if record.phase == CommandPhase::Pending {
-            let request_id = record.request_id;
-            state.commands.remove(&command_id);
-            if let Some(request_id) = request_id {
-                state.request_to_command.remove(&request_id);
+            if record.phase == CommandPhase::Pending {
+                let request_id = record.request_id;
+                state.commands.remove(&command_id);
+                if let Some(request_id) = request_id {
+                    state.request_to_command.remove(&request_id);
+                }
             }
+            // A Completing command already owns the one allowed PrjCompleteCommand
+            // call. Cancellation is still recorded for cooperative work, but it
+            // cannot steal completion ownership.
+            self.changed.notify_all();
+            retirement
+        };
+
+        if let Some(retirement) = retirement {
+            retirement.retire();
         }
-        // A Completing command already owns the one allowed PrjCompleteCommand
-        // call. Cancellation is still recorded for cooperative work, but it
-        // cannot steal completion ownership.
-        self.changed.notify_all();
     }
 
     fn callback_finished_inner(&self, command_id: i32, result: HResult) -> HResult {
@@ -419,6 +499,97 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_retires_attached_backing_work() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 22);
+        let command = coordinator.register_async(fake_data(22)).expect("register");
+        let retired = Arc::new(AtomicUsize::new(0));
+        let retired_sink = retired.clone();
+        coordinator.replace_backing_retirement(
+            command.request_id(),
+            Some(BackingRetirement::new(move || {
+                retired_sink.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        CommandCallbacks::callback_finished(
+            &coordinator,
+            22,
+            HResult::from_win32(ERROR_IO_PENDING),
+        );
+
+        CommandCallbacks::cancel_command(&coordinator, 22);
+
+        assert_eq!(retired.load(Ordering::SeqCst), 1);
+        assert!(coordinator.claim_completion(command.request_id()).is_none());
+    }
+
+    #[test]
+    fn replacing_backing_retirement_retires_previous_stage() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 24);
+        let command = coordinator.register_async(fake_data(24)).expect("register");
+        let retired = Arc::new(AtomicUsize::new(0));
+
+        let first_sink = retired.clone();
+        coordinator.replace_backing_retirement(
+            command.request_id(),
+            Some(BackingRetirement::new(move || {
+                first_sink.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        let second_sink = retired.clone();
+        coordinator.replace_backing_retirement(
+            command.request_id(),
+            Some(BackingRetirement::new(move || {
+                second_sink.fetch_add(10, Ordering::SeqCst);
+            })),
+        );
+
+        assert_eq!(retired.load(Ordering::SeqCst), 1);
+        CommandCallbacks::callback_finished(
+            &coordinator,
+            24,
+            HResult::from_win32(ERROR_IO_PENDING),
+        );
+        CommandCallbacks::cancel_command(&coordinator, 24);
+        assert_eq!(retired.load(Ordering::SeqCst), 11);
+    }
+
+    #[test]
+    fn retirement_attached_after_cancellation_runs_immediately() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 23);
+        let command = coordinator.register_async(fake_data(23)).expect("register");
+        CommandCallbacks::cancel_command(&coordinator, 23);
+
+        let retired = Arc::new(AtomicUsize::new(0));
+        let retired_sink = retired.clone();
+        coordinator.replace_backing_retirement(
+            command.request_id(),
+            Some(BackingRetirement::new(move || {
+                retired_sink.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+
+        assert_eq!(retired.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn completion_claim_is_exactly_once() {
         let coordinator = CommandCoordinator::default();
         started(&coordinator, 31);
@@ -515,6 +686,36 @@ mod tests {
             .recv_timeout(Duration::from_secs(1))
             .expect("shutdown unblocks after completion finishes");
         thread.join().expect("shutdown thread");
+        coordinator.finish_shutdown();
+    }
+
+    #[test]
+    fn shutdown_retires_attached_backing_work() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 40);
+        let command = coordinator.register_async(fake_data(40)).expect("register");
+        let retired = Arc::new(AtomicUsize::new(0));
+        let retired_sink = retired.clone();
+        coordinator.replace_backing_retirement(
+            command.request_id(),
+            Some(BackingRetirement::new(move || {
+                retired_sink.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        CommandCallbacks::callback_finished(
+            &coordinator,
+            40,
+            HResult::from_win32(ERROR_IO_PENDING),
+        );
+
+        coordinator.begin_shutdown();
+
+        assert_eq!(retired.load(Ordering::SeqCst), 1);
         coordinator.finish_shutdown();
     }
 

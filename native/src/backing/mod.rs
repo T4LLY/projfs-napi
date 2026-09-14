@@ -38,10 +38,24 @@ pub(crate) trait BackingSource: Send + Sync + 'static {
 /// Native implementations can complete inline. Host-backed implementations can
 /// return `Pending` and later consume the supplied `BackingCompletion` exactly
 /// once. Provider command ownership remains outside this abstraction.
-#[derive(Debug)]
 pub(crate) enum BackingDispatch<T> {
     Complete(BackingResult<T>),
-    Pending,
+    Pending(Option<BackingRetirement>),
+}
+
+impl<T> fmt::Debug for BackingDispatch<T>
+where
+    T: fmt::Debug,
+{
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Complete(result) => formatter.debug_tuple("Complete").field(result).finish(),
+            Self::Pending(retirement) => formatter
+                .debug_tuple("Pending")
+                .field(&retirement.is_some())
+                .finish(),
+        }
+    }
 }
 
 impl<T> BackingDispatch<T> {
@@ -54,7 +68,43 @@ impl<T> BackingDispatch<T> {
     }
 
     pub(crate) const fn pending() -> Self {
-        Self::Pending
+        Self::Pending(None)
+    }
+
+    pub(crate) fn pending_with(retirement: BackingRetirement) -> Self {
+        Self::Pending(Some(retirement))
+    }
+}
+
+/// One-shot cleanup owned by provider command lifetime for a deferred backing request.
+///
+/// It deliberately carries no cancellation semantics into [`BackingSource`]. The
+/// provider core decides when a command is retired; the backing adapter only
+/// supplies the operation-specific cleanup needed to release its pending state.
+pub(crate) struct BackingRetirement {
+    retire: Option<Box<dyn FnOnce() + Send + 'static>>,
+}
+
+impl BackingRetirement {
+    pub(crate) fn new(retire: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            retire: Some(Box::new(retire)),
+        }
+    }
+
+    pub(crate) fn retire(mut self) {
+        if let Some(retire) = self.retire.take() {
+            retire();
+        }
+    }
+}
+
+impl fmt::Debug for BackingRetirement {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BackingRetirement")
+            .field("available", &self.retire.is_some())
+            .finish()
     }
 }
 
@@ -274,7 +324,7 @@ mod tests {
         let backing = PendingBacking::default();
         let source: &dyn BackingSource = &backing;
         let dispatch = source.read_file(FileReadRequest::new("file.bin", 0, 3), completion);
-        assert!(matches!(dispatch, BackingDispatch::Pending));
+        assert!(matches!(dispatch, BackingDispatch::Pending(None)));
         assert!(observed.lock().expect("completion mutex").is_none());
 
         backing.finish_read(Ok(FileData::new(vec![1, 2, 3])));
