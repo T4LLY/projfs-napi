@@ -60,8 +60,9 @@ use crate::diagnostics::{
 
 use super::{
     error::{
-        E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INSUFFICIENT_BUFFER,
-        ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HResult,
+        E_FAIL, ERROR_ACCESS_DENIED, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION,
+        ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING,
+        ERROR_OPERATION_ABORTED, HResult,
         ProjectedFsError, Result,
     },
     placeholder::{PlaceholderAuxiliaryData, PlaceholderInfoBuffer},
@@ -1217,23 +1218,30 @@ fn classify_cached_item_mutation(
         return Ok(CachedItemMutationResult::Applied);
     }
 
-    if result == HResult::from_win32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION) {
+    if failure_reason != PRJ_UPDATE_FAILURE_CAUSE_NONE {
+        // Microsoft Learn documents `failureReason` as meaningful when
+        // PrjUpdateFileIfNeeded/PrjDeleteFile return
+        // HRESULT_FROM_WIN32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION).
+        // On real Windows, however, a provider-created placeholder carrying the
+        // DOS read-only bit returned E_ACCESSDENIED while also setting
+        // failureReason to PRJ_UPDATE_FAILURE_CAUSE_READ_ONLY. The failure-cause
+        // enum itself explicitly defines that bit as the read-only state blocker.
+        //
+        // Trust a non-zero, known failureReason written by ProjectedFSLib rather
+        // than hard-coding the documented HRESULT. We deliberately do *not* map
+        // E_ACCESSDENIED by itself: if failureReason remains NONE, an ACL or other
+        // access-denied condition must continue to surface as a native error.
         return Ok(CachedItemMutationResult::Blocked(
             UpdateFailureCauses::from_blocked_raw(operation, failure_reason)?,
         ));
     }
 
-    // Microsoft documents `failureReason` as the state-blocker detail returned
-    // with ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION. Real Windows has
-    // also returned E_ACCESSDENIED for a provider-created read-only placeholder.
-    // Preserve the public behavior, but print the untouched HRESULT/failureReason
-    // pair so that discrepancy can be diagnosed without guessing or reclassifying
-    // access-denied failures that may instead come from ACLs or another source.
-    eprintln!(
-        "ProjFS mutation diagnostic: operation={operation} hresult=0x{:08x} failure_reason=0x{:08x}",
-        hresult as u32,
-        failure_reason as u32,
-    );
+    if result == HResult::from_win32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION) {
+        return Err(ProjectedFsError::InvalidNativeState {
+            operation,
+            detail: "state-blocked mutation returned no failure cause",
+        });
+    }
 
     ProjectedFsError::from_hresult(operation, hresult)?;
     unreachable!("failure HRESULT must have returned an error");
@@ -1660,6 +1668,35 @@ mod tests {
             classify_cached_item_mutation(
                 "PrjUpdateFileIfNeeded",
                 HResult::from_win32(ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION).value(),
+                PRJ_UPDATE_FAILURE_CAUSE_NONE,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn reported_read_only_cause_survives_undocumented_access_denied_hresult() {
+        let result = classify_cached_item_mutation(
+            "PrjUpdateFileIfNeeded",
+            HResult::from_win32(ERROR_ACCESS_DENIED).value(),
+            PRJ_UPDATE_FAILURE_CAUSE_READ_ONLY,
+        )
+        .expect("classified");
+        let CachedItemMutationResult::Blocked(causes) = result else {
+            panic!("expected blocked mutation");
+        };
+        assert!(causes.read_only());
+        assert!(!causes.dirty_metadata());
+        assert!(!causes.dirty_data());
+        assert!(!causes.tombstone());
+    }
+
+    #[test]
+    fn access_denied_without_failure_cause_remains_a_native_error() {
+        assert!(
+            classify_cached_item_mutation(
+                "PrjUpdateFileIfNeeded",
+                HResult::from_win32(ERROR_ACCESS_DENIED).value(),
                 PRJ_UPDATE_FAILURE_CAUSE_NONE,
             )
             .is_err()
