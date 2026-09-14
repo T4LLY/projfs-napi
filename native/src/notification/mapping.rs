@@ -203,9 +203,18 @@ pub(crate) fn prepare_mappings(
     mappings: &[NotificationMapping],
 ) -> Vec<NativeNotificationMapping> {
     let mut mappings = mappings.to_vec();
-    // ProjectedFSLib requires descendants before their ancestors. A stable sort
-    // preserves caller order for unrelated roots at the same depth.
-    mappings.sort_by_key(|mapping| std::cmp::Reverse(mapping.depth()));
+    // IMPORTANT: Microsoft Learn is internally inconsistent about overlapping
+    // PRJ_NOTIFICATION_MAPPING order. The PRJ_NOTIFICATION_MAPPING prose says
+    // mappings must be supplied in descending depth, but the official File
+    // System Operation Notifications sample on the same documentation set uses
+    // root -> child -> grandchild order. Windows integration testing also shows
+    // PrjStartVirtualizing rejecting the deepest-first form with E_INVALIDARG.
+    // Keep shallow-to-deep ordering to match the accepted runtime behavior and
+    // the official sample; do not change this back from the prose alone unless
+    // Microsoft resolves the discrepancy or runtime behavior changes. Stable
+    // sorting preserves caller order for unrelated roots at the same depth.
+    // https://learn.microsoft.com/windows/win32/projfs/file-system-operation-notifications
+    mappings.sort_by_key(NotificationMapping::depth);
     mappings
         .iter()
         .map(NotificationMapping::to_native)
@@ -246,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn deeper_notification_roots_are_prepared_first() {
+    fn shallower_notification_roots_are_prepared_first() {
         let shallow = NotificationMapping::new(
             PathBuf::from("foo"),
             NotificationSelection::Events(NotificationSet::empty()),
@@ -258,10 +267,10 @@ mod tests {
         )
         .expect("deep mapping");
 
-        let prepared = prepare_mappings(&[shallow, deep]);
+        let prepared = prepare_mappings(&[deep, shallow]);
         let expected_deep = Path::new("foo").join("bar");
-        assert_eq!(prepared[0].root(), expected_deep.as_os_str());
-        assert_eq!(prepared[1].root(), OsStr::new("foo"));
+        assert_eq!(prepared[0].root(), OsStr::new("foo"));
+        assert_eq!(prepared[1].root(), expected_deep.as_os_str());
     }
 
     #[test]

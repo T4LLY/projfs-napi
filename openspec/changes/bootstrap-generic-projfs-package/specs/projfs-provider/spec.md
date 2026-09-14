@@ -272,7 +272,8 @@ The native provider core SHALL represent every notification kind exposed by the 
 #### Scenario: Nested notification mappings are registered
 
 - **WHEN** notification mappings contain roots at different directory depths
-- **THEN** the Windows adapter SHALL pass deeper roots before their ancestors while preserving caller order for roots at the same depth
+- **THEN** the Windows adapter SHALL pass ancestors before deeper roots while preserving caller order for roots at the same depth
+- **AND** this order SHALL remain documented as an intentional runtime compatibility choice because Microsoft Learn's prose says descending depth while Microsoft's own notification sample uses shallow-to-deep order and the tested Windows runtime rejects deepest-first overlapping mappings with `E_INVALIDARG`
 
 #### Scenario: Notification mapping targets the virtualization root
 
