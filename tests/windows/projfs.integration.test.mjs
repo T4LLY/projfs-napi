@@ -6,9 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
-  rename,
   rm,
-  unlink,
   writeFile,
 } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -31,6 +29,7 @@ const {
 } = await import(pathToFileURL(publicEntry).href);
 
 const childReader = fileURLToPath(new URL("./read-file-child.mjs", import.meta.url));
+const notificationClient = fileURLToPath(new URL("./notification-client.mjs", import.meta.url));
 const E_ACCESSDENIED = -2147024891;
 const FILE_ATTRIBUTE_ARCHIVE = 0x20;
 const FILE_ATTRIBUTE_DIRECTORY = 0x10;
@@ -161,6 +160,25 @@ function spawnReader(path) {
   });
 }
 
+async function runNotificationClient(...args) {
+  const child = spawn(process.execPath, [notificationClient, ...args], {
+    stdio: ["ignore", "ignore", "pipe"],
+    windowsHide: true,
+  });
+  child.stderr.setEncoding("utf8");
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const [code, signal] = await once(child, "exit");
+  if (code === 0) {
+    return;
+  }
+  const reason = signal === null ? `exit code ${code}` : `signal ${signal}`;
+  const detail = stderr.trim();
+  throw new Error(`notification client failed with ${reason}${detail ? `: ${detail}` : ""}`);
+}
+
 async function stopChild(child) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return;
@@ -286,19 +304,19 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
 
     const created = join(current.root, "created.txt");
     const renamed = join(current.root, "renamed.txt");
-    await writeFile(created, "local file", { flag: "wx" });
+    await runNotificationClient("create", created);
     await waitFor(
       () => notifications.some((event) => event.kind === "newFileCreated"),
       () => diagnostics.message("ProjFS did not deliver NEW_FILE_CREATED"),
     );
 
-    await rename(created, renamed);
+    await runNotificationClient("rename", created, renamed);
     await waitFor(
       () => notifications.some((event) => event.kind === "fileRenamed"),
       () => diagnostics.message("ProjFS did not deliver FILE_RENAMED"),
     );
 
-    await assert.rejects(unlink(renamed));
+    await assert.rejects(runNotificationClient("unlink", renamed));
     await waitFor(
       () => notifications.some(
         (event) => event.kind === "preDelete" && relativeEquals(event.path, "renamed.txt"),
@@ -307,7 +325,7 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
     );
 
     vetoDelete = false;
-    await unlink(renamed);
+    await runNotificationClient("unlink", renamed);
     await waitFor(
       () => notifications.filter(
         (event) => event.kind === "preDelete" && relativeEquals(event.path, "renamed.txt"),
