@@ -75,6 +75,7 @@ impl<T> BackingDispatch<T> {
         Self::Complete(Err(error))
     }
 
+    #[cfg(test)]
     pub(crate) const fn pending() -> Self {
         Self::Pending(None)
     }
