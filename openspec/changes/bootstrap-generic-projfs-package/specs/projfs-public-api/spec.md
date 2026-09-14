@@ -213,7 +213,8 @@ The public `Provider` SHALL expose negative-path-cache invalidation whenever pro
 #### Scenario: Consumer supplies nested notification mappings
 
 - **WHEN** multiple notification roots overlap
-- **THEN** the native registration SHALL order deeper roots before ancestors while preserving suppression and every selected `PRJ_NOTIFY_TYPES` value
+- **THEN** the native registration SHALL order ancestors before deeper roots while preserving suppression and every selected `PRJ_NOTIFY_TYPES` value
+- **AND** the shallow-to-deep order SHALL be retained as a documented Windows compatibility rule despite Microsoft Learn's contradictory descending-depth prose, because the official sample uses shallow-to-deep order and the tested Windows runtime rejects deepest-first overlapping mappings with `E_INVALIDARG`
 
 #### Scenario: JavaScript completes a notification asynchronously
 
