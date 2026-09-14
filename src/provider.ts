@@ -6,6 +6,7 @@ import { prepareDiagnostics } from "./diagnostics.js";
 import { toNativePlaceholder, toNativePlaceholderVersion } from "./entry.js";
 import { asProjFsError, ProjFsError } from "./errors.js";
 import { loadNativeBinding, type NativeProviderHandle } from "./native.js";
+import { requireFullWindowsPath, requireProviderRelativePath } from "./path-contracts.js";
 import type { NotificationOptions } from "./notifications.js";
 import { prepareNotificationRegistration } from "./notifications.js";
 import type { CachedItemMutationPolicy, CachedItemMutationResult } from "./state.js";
@@ -31,11 +32,9 @@ export interface MarkDirectoryAsPlaceholderOptions {
  * createProvider/Provider.close lifetime and mirrors PrjMarkDirectoryAsPlaceholder.
  */
 export function markDirectoryAsPlaceholder(options: MarkDirectoryAsPlaceholderOptions): void {
-  if (typeof options.root !== "string" || options.root.length === 0) {
-    throw new ProjFsError("invalidArgument", "root must be a non-empty path");
-  }
-  if (options.targetPath !== undefined && typeof options.targetPath !== "string") {
-    throw new ProjFsError("invalidArgument", "targetPath must be a path when provided");
+  requireFullWindowsPath(options.root, "root");
+  if (options.targetPath !== undefined) {
+    requireFullWindowsPath(options.targetPath, "targetPath");
   }
   if (!(options.instanceId instanceof Uint8Array) || options.instanceId.byteLength !== 16) {
     throw new ProjFsError("invalidArgument", "instanceId must contain exactly 16 bytes");
@@ -159,9 +158,7 @@ class ProviderImpl implements Provider {
     if (native === undefined) {
       throw new ProjFsError("unavailable", "ProjFS provider is already closed");
     }
-    if (typeof path !== "string" || path.length === 0) {
-      throw new ProjFsError("invalidArgument", "cached-item path must be non-empty");
-    }
+    requireProviderRelativePath(path, "cached-item path");
     try {
       const result = await native.updateCachedItem(
         path,
@@ -182,9 +179,7 @@ class ProviderImpl implements Provider {
     if (native === undefined) {
       throw new ProjFsError("unavailable", "ProjFS provider is already closed");
     }
-    if (typeof path !== "string" || path.length === 0) {
-      throw new ProjFsError("invalidArgument", "cached-item path must be non-empty");
-    }
+    requireProviderRelativePath(path, "cached-item path");
     try {
       const result = await native.deleteCachedItem(path, toNativeUpdatePolicy(policy));
       return fromNativeMutationResult(result);
@@ -220,9 +215,7 @@ class ProviderImpl implements Provider {
 }
 
 export async function createProvider(options: ProviderOptions): Promise<Provider> {
-  if (typeof options.root !== "string" || options.root.length === 0) {
-    throw new ProjFsError("invalidArgument", "ProviderOptions.root must be a non-empty path");
-  }
+  requireFullWindowsPath(options.root, "ProviderOptions.root");
   if (options.backing === null || typeof options.backing !== "object") {
     throw new ProjFsError("invalidArgument", "ProviderOptions.backing is required");
   }
