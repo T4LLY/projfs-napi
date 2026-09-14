@@ -69,8 +69,10 @@ impl NativeFileBacking {
             .map(ParsedEntry::parse)
             .collect::<Result<Vec<_>, _>>()?;
 
-        // Parents must be installed before descendants. Keep caller order for
-        // peers so the build itself does not invent namespace ordering.
+        // Parents must be installed before descendants. Entries at each depth
+        // are appended first and their sibling lists are then sorted once with
+        // PrjFileNameCompare. That gives parent/runtime lookup a stable binary-
+        // searchable index without paying sorted-Vec insertion costs.
         pending.sort_by_key(|entry| entry.components.len());
 
         let mut backing = Self {
@@ -78,14 +80,33 @@ impl NativeFileBacking {
             roots: Vec::new(),
         };
 
-        for entry in pending {
-            backing.insert(entry)?;
+        let mut build_paths = Vec::with_capacity(pending.len());
+        let mut pending = pending.into_iter().peekable();
+        while let Some(entry) = pending.next() {
+            let depth = entry.components.len();
+            let mut touched_parents = Vec::new();
+            backing.insert_unsorted(entry, &mut build_paths, &mut touched_parents)?;
+
+            while pending
+                .peek()
+                .is_some_and(|next| next.components.len() == depth)
+            {
+                let next = pending.next().expect("peeked depth group entry");
+                backing.insert_unsorted(next, &mut build_paths, &mut touched_parents)?;
+            }
+
+            backing.finalize_depth(&mut touched_parents, &build_paths)?;
         }
 
         Ok(backing)
     }
 
-    fn insert(&mut self, entry: ParsedEntry) -> Result<(), NativeFileBackingBuildError> {
+    fn insert_unsorted(
+        &mut self,
+        entry: ParsedEntry,
+        build_paths: &mut Vec<PathBuf>,
+        touched_parents: &mut Vec<Option<usize>>,
+    ) -> Result<(), NativeFileBackingBuildError> {
         entry.validate_source()?;
 
         let (parent_components, name) = entry
@@ -116,19 +137,8 @@ impl NativeFileBacking {
             }
         }
 
-        let siblings = parent_index
-            .map(|index| self.entries[index].children.as_slice())
-            .unwrap_or(self.roots.as_slice());
-        if self
-            .find_child_build(siblings, name, &entry.virtual_path)?
-            .is_some()
-        {
-            return Err(NativeFileBackingBuildError::DuplicatePath {
-                path: entry.virtual_path,
-            });
-        }
-
         let index = self.entries.len();
+        build_paths.push(entry.virtual_path);
         self.entries.push(IndexedEntry {
             name: name.clone(),
             placeholder: entry.placeholder,
@@ -138,6 +148,75 @@ impl NativeFileBacking {
         match parent_index {
             Some(parent_index) => self.entries[parent_index].children.push(index),
             None => self.roots.push(index),
+        }
+        touched_parents.push(parent_index);
+
+        Ok(())
+    }
+
+    fn finalize_depth(
+        &mut self,
+        touched_parents: &mut Vec<Option<usize>>,
+        build_paths: &[PathBuf],
+    ) -> Result<(), NativeFileBackingBuildError> {
+        touched_parents.sort_unstable();
+        touched_parents.dedup();
+
+        for parent_index in touched_parents.drain(..) {
+            let mut children = match parent_index {
+                Some(index) => std::mem::take(&mut self.entries[index].children),
+                None => std::mem::take(&mut self.roots),
+            };
+            self.sort_and_validate_children(&mut children, build_paths)?;
+            match parent_index {
+                Some(index) => self.entries[index].children = children,
+                None => self.roots = children,
+            }
+        }
+
+        Ok(())
+    }
+
+    fn sort_and_validate_children(
+        &self,
+        children: &mut [usize],
+        build_paths: &[PathBuf],
+    ) -> Result<(), NativeFileBackingBuildError> {
+        let mut comparison_error = None;
+        children.sort_by(|left, right| {
+            match compare_file_names(
+                self.entries[*left].name.as_os_str(),
+                self.entries[*right].name.as_os_str(),
+            ) {
+                Ok(ordering) => ordering,
+                Err(error) => {
+                    comparison_error.get_or_insert_with(|| (error, *left));
+                    Ordering::Equal
+                }
+            }
+        });
+
+        if let Some((error, index)) = comparison_error {
+            return Err(NativeFileBackingBuildError::InvalidPath {
+                path: build_paths[index].clone(),
+                detail: error.to_string(),
+            });
+        }
+
+        for pair in children.windows(2) {
+            let comparison = compare_file_names(
+                self.entries[pair[0]].name.as_os_str(),
+                self.entries[pair[1]].name.as_os_str(),
+            )
+            .map_err(|error| NativeFileBackingBuildError::InvalidPath {
+                path: build_paths[pair[1]].clone(),
+                detail: error.to_string(),
+            })?;
+            if comparison == Ordering::Equal {
+                return Err(NativeFileBackingBuildError::DuplicatePath {
+                    path: build_paths[pair[1]].clone(),
+                });
+            }
         }
 
         Ok(())
@@ -168,17 +247,25 @@ impl NativeFileBacking {
         name: &OsStr,
         input_path: &Path,
     ) -> Result<Option<usize>, NativeFileBackingBuildError> {
-        for index in children {
-            let comparison = compare_file_names(self.entries[*index].name.as_os_str(), name)
-                .map_err(|error| NativeFileBackingBuildError::InvalidPath {
-                    path: input_path.to_path_buf(),
-                    detail: error.to_string(),
-                })?;
-            if comparison == Ordering::Equal {
-                return Ok(Some(*index));
+        let mut comparison_error = None;
+        let found = children.binary_search_by(|index| {
+            match compare_file_names(self.entries[*index].name.as_os_str(), name) {
+                Ok(ordering) => ordering,
+                Err(error) => {
+                    comparison_error.get_or_insert(error);
+                    Ordering::Equal
+                }
             }
+        });
+
+        if let Some(error) = comparison_error {
+            return Err(NativeFileBackingBuildError::InvalidPath {
+                path: input_path.to_path_buf(),
+                detail: error.to_string(),
+            });
         }
-        Ok(None)
+
+        Ok(found.ok().map(|position| children[position]))
     }
 
     fn resolve_request(&self, path: &OsStr) -> Result<Option<&IndexedEntry>, BackingError> {
@@ -239,19 +326,25 @@ impl NativeFileBacking {
         children: &[usize],
         name: &OsStr,
     ) -> Result<Option<usize>, BackingError> {
-        for index in children {
-            let comparison = compare_file_names(self.entries[*index].name.as_os_str(), name)
-                .map_err(|error| {
-                    BackingError::new(
-                        BackingErrorKind::InvalidData,
-                        format!("failed to compare projected path component: {error}"),
-                    )
-                })?;
-            if comparison == Ordering::Equal {
-                return Ok(Some(*index));
+        let mut comparison_error = None;
+        let found = children.binary_search_by(|index| {
+            match compare_file_names(self.entries[*index].name.as_os_str(), name) {
+                Ok(ordering) => ordering,
+                Err(error) => {
+                    comparison_error.get_or_insert(error);
+                    Ordering::Equal
+                }
             }
+        });
+
+        if let Some(error) = comparison_error {
+            return Err(BackingError::new(
+                BackingErrorKind::InvalidData,
+                format!("failed to compare projected path component: {error}"),
+            ));
         }
-        Ok(None)
+
+        Ok(found.ok().map(|position| children[position]))
     }
 
     fn namespace_entry(&self, index: usize) -> Result<NamespaceEntry, BackingError> {
@@ -711,6 +804,42 @@ mod tests {
         assert!(names.contains(&OsString::from("file.bin")));
 
         fs::remove_file(source).expect("remove temp file");
+    }
+
+    #[test]
+    fn child_indexes_are_sorted_by_projfs_name_order() {
+        let backing = NativeFileBacking::build([
+            directory("zeta"),
+            directory("Alpha"),
+            directory("middle"),
+            directory("beta"),
+        ])
+        .expect("backing");
+
+        for pair in backing.roots.windows(2) {
+            let ordering = compare_file_names(
+                backing.entries[pair[0]].name.as_os_str(),
+                backing.entries[pair[1]].name.as_os_str(),
+            )
+            .expect("ProjFS comparison");
+            assert_ne!(ordering, Ordering::Greater);
+        }
+    }
+
+    #[test]
+    fn large_flat_index_resolves_case_insensitive_names() {
+        let entries = (0..4096)
+            .map(|index| directory(&format!("entry-{index:04}")))
+            .collect::<Vec<_>>();
+        let backing = NativeFileBacking::build(entries).expect("backing");
+
+        let dispatch = backing.get_placeholder(
+            PlaceholderRequest::new("ENTRY-4095"),
+            completion(),
+        );
+        let BackingDispatch::Complete(Ok(Some(_))) = dispatch else {
+            panic!("case-insensitive lookup in large sibling set");
+        };
     }
 
     #[test]
