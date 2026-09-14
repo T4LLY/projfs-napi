@@ -111,14 +111,26 @@ export class CallbackBackingStore implements BackingStore {
       poolThreadCount: options.poolThreadCount,
       concurrentThreadCount: options.concurrentThreadCount,
     };
-    return {
-      provider: native.startProvider(
+    let provider: NativeProviderHandle;
+    try {
+      provider = native.startProvider(
         root,
         nativeOptions,
         options.notificationHandler,
         options.notificationMappings,
         options.diagnosticHandler,
-      ),
+      );
+    } catch (error) {
+      try {
+        native.releaseEventLoop();
+      } catch {
+        // Preserve the provider-start error; cleanup cannot make a failed start usable.
+      }
+      throw error;
+    }
+
+    return {
+      provider,
       retain: native,
       releaseEventLoop: () => native.releaseEventLoop(),
     };
