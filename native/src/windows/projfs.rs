@@ -594,7 +594,7 @@ impl FileBasicInfo {
         }
     }
 
-    pub(super) fn to_raw(self) -> PRJ_FILE_BASIC_INFO {
+    pub(crate) fn to_raw(self) -> PRJ_FILE_BASIC_INFO {
         PRJ_FILE_BASIC_INFO {
             IsDirectory: self.is_directory,
             FileSize: self.file_size,
