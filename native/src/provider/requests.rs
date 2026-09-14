@@ -477,6 +477,13 @@ impl CommandCoordinator {
     }
 
     fn lock(&self) -> MutexGuard<'_, RegistryState> {
+        // Intentionally fail closed on poison. RegistryState maintains
+        // cross-index and phase invariants between `commands`,
+        // `request_to_command`, cancellation, retirement, and native-access
+        // ownership. After a panic there is no local reconstruction that can
+        // prove those structures still agree, so recovering the poisoned guard
+        // could permit a duplicate completion or stale virtualization-context
+        // access. The Windows FFI trampoline contains this panic as E_FAIL.
         self.state.lock().expect("command registry mutex poisoned")
     }
 
@@ -535,6 +542,29 @@ mod tests {
 
     fn fake_data(command_id: i32) -> CallbackData<'static> {
         CallbackData::for_test(command_id)
+    }
+
+    #[test]
+    fn poisoned_command_registry_fails_closed() {
+        use std::{
+            panic::{AssertUnwindSafe, catch_unwind},
+            sync::Arc,
+            thread,
+        };
+
+        let coordinator = Arc::new(CommandCoordinator::default());
+        let poisoned = coordinator.clone();
+        let panic = thread::spawn(move || {
+            let _guard = poisoned.state.lock().expect("lock before poisoning");
+            panic!("poison command registry");
+        })
+        .join();
+        assert!(panic.is_err());
+
+        let attempted_recovery = catch_unwind(AssertUnwindSafe(|| {
+            CommandCallbacks::callback_started(coordinator.as_ref(), 7)
+        }));
+        assert!(attempted_recovery.is_err());
     }
 
     #[test]

@@ -75,6 +75,10 @@ impl Default for OperationTracker {
 }
 
 impl OperationTracker {
+    // Poison recovery is intentional for this tracker. Its guarded state is
+    // only two scalar values updated without invoking external/provider code;
+    // it has no secondary index or command-phase graph to reconstruct. This is
+    // different from CommandCoordinator, whose poisoned registry fails closed.
     fn acquire(
         self: &Arc<Self>,
         context: VirtualizationContextRef,
