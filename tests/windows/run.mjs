@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const testsDirectory = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(testsDirectory, "../..");
+const measureFileBacking = process.argv.includes("--measure-file-backing");
 
 if (process.platform !== "win32") {
   console.log("ProjFS Windows integration tests require Windows; skipping on this platform.");
@@ -37,9 +38,11 @@ if (process.platform !== "win32") {
       join(nativeOutput, nativeBinary),
     );
 
-    const tests = (await readdir(testsDirectory))
-      .filter((name) => name.endsWith(".integration.test.mjs"))
-      .map((name) => join(testsDirectory, name));
+    const tests = measureFileBacking
+      ? [join(testsDirectory, "file-backing-contention.measure.mjs")]
+      : (await readdir(testsDirectory))
+        .filter((name) => name.endsWith(".integration.test.mjs"))
+        .map((name) => join(testsDirectory, name));
     if (tests.length === 0) {
       throw new Error("no Windows integration tests were found");
     }
