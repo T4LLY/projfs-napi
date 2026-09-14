@@ -1223,6 +1223,18 @@ fn classify_cached_item_mutation(
         ));
     }
 
+    // Microsoft documents `failureReason` as the state-blocker detail returned
+    // with ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION. Real Windows has
+    // also returned E_ACCESSDENIED for a provider-created read-only placeholder.
+    // Preserve the public behavior, but print the untouched HRESULT/failureReason
+    // pair so that discrepancy can be diagnosed without guessing or reclassifying
+    // access-denied failures that may instead come from ACLs or another source.
+    eprintln!(
+        "ProjFS mutation diagnostic: operation={operation} hresult=0x{:08x} failure_reason=0x{:08x}",
+        hresult as u32,
+        failure_reason as u32,
+    );
+
     ProjectedFsError::from_hresult(operation, hresult)?;
     unreachable!("failure HRESULT must have returned an error");
 }
