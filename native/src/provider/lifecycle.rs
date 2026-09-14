@@ -104,6 +104,14 @@ impl OperationTracker {
         state.accepting = false;
     }
 
+    fn is_idle(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .active
+            == 0
+    }
+
     fn wait_for_idle(&self) {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         while state.active != 0 {
@@ -146,6 +154,10 @@ pub(crate) struct ProviderOperationDrain {
 }
 
 impl ProviderOperationDrain {
+    pub(crate) fn is_idle(&self) -> bool {
+        self.tracker.is_idle()
+    }
+
     pub(crate) fn wait(self) {
         self.tracker.wait_for_idle();
     }
@@ -310,6 +322,7 @@ mod tests {
         let drain = ProviderOperationDrain {
             tracker: tracker.clone(),
         };
+        assert!(!drain.is_idle());
         let waiter = thread::spawn(move || {
             entered_tx.send(()).expect("announce wait");
             drain.wait();

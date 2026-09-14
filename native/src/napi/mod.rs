@@ -5,6 +5,8 @@ mod callback_backing;
 #[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
+mod executor;
+#[cfg(windows)]
 mod file_backing;
 #[cfg(windows)]
 mod notification;

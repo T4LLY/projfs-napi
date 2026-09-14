@@ -1,11 +1,11 @@
-use std::{ffi::OsString, path::PathBuf, thread};
+use std::{ffi::OsString, path::PathBuf};
 
 use ::napi::{Env, bindgen_prelude::Object};
 use napi_derive::napi;
 
 use crate::namespace::{StateError, inspect_on_disk};
 
-use super::types::NativeOnDiskState;
+use super::{executor::submit_native_operation, types::NativeOnDiskState};
 
 #[napi]
 pub fn get_on_disk_file_state<'env>(
@@ -15,10 +15,10 @@ pub fn get_on_disk_file_state<'env>(
     let (deferred, promise) = env.create_deferred::<NativeOnDiskState, _>()?;
     let path = PathBuf::from(path);
 
-    thread::spawn(move || match inspect_on_disk(&path) {
+    submit_native_operation(move || match inspect_on_disk(&path) {
         Ok(state) => deferred.resolve(move |_| Ok(NativeOnDiskState::from_core(state))),
         Err(error) => deferred.reject(state_error(error)),
-    });
+    })?;
 
     Ok(promise)
 }

@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::PathBuf, sync::Arc, thread};
+use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 use ::napi::{
     Env,
@@ -19,6 +19,7 @@ use crate::{
 };
 
 use super::{
+    executor::submit_native_operation,
     state::state_error,
     types::{
         NativeCachedItemMutationResult, NativePlaceholderInfo, NativeProviderStartOptions,
@@ -124,7 +125,7 @@ impl NativeProviderHandle {
         let (deferred, promise) = env.create_deferred::<NativeCachedItemMutationResult, _>()?;
         let policy = policy.into_core();
 
-        thread::spawn(move || {
+        submit_native_operation(move || {
             let result =
                 update_cached_item(lease.context(), path.as_os_str(), &placeholder, policy);
             drop(lease);
@@ -134,7 +135,7 @@ impl NativeProviderHandle {
                 }),
                 Err(error) => deferred.reject(state_error(error)),
             }
-        });
+        })?;
 
         Ok(promise)
     }
@@ -156,7 +157,7 @@ impl NativeProviderHandle {
         let (deferred, promise) = env.create_deferred::<NativeCachedItemMutationResult, _>()?;
         let policy = policy.into_core();
 
-        thread::spawn(move || {
+        submit_native_operation(move || {
             let result = delete_cached_item(lease.context(), path.as_os_str(), policy);
             drop(lease);
             match result {
@@ -165,7 +166,7 @@ impl NativeProviderHandle {
                 }),
                 Err(error) => deferred.reject(state_error(error)),
             }
-        });
+        })?;
 
         Ok(promise)
     }
@@ -175,10 +176,14 @@ impl NativeProviderHandle {
         let (deferred, promise) = env.create_deferred::<(), _>()?;
         if let Some(lifecycle) = self.lifecycle.as_mut() {
             let drain = lifecycle.begin_operation_drain();
-            thread::spawn(move || {
-                drain.wait();
+            if drain.is_idle() {
                 deferred.resolve(resolve_unit);
-            });
+            } else {
+                submit_native_operation(move || {
+                    drain.wait();
+                    deferred.resolve(resolve_unit);
+                })?;
+            }
         } else {
             deferred.resolve(resolve_unit);
         }
