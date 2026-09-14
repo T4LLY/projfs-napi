@@ -60,13 +60,16 @@ use crate::diagnostics::{
 
 use super::{
     error::{
-        E_FAIL, ERROR_ACCESS_DENIED, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION,
+        E_FAIL, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION,
         ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING,
         ERROR_OPERATION_ABORTED, HResult,
         ProjectedFsError, Result,
     },
     placeholder::{PlaceholderAuxiliaryData, PlaceholderInfoBuffer},
 };
+
+#[cfg(test)]
+use super::error::ERROR_ACCESS_DENIED;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GuidValue(u128);
