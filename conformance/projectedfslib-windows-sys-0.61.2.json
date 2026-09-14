@@ -25,7 +25,7 @@
     },
     {
       "name": "PrjDeleteFile",
-      "mapping": "public Provider.deleteCachedItem through a dedicated native thread and ProviderLifecycle context lease"
+      "mapping": "public Provider.deleteCachedItem through the package-private bounded native executor and ProviderLifecycle context lease"
     },
     {
       "name": "PrjDoesNameContainWildCards",
@@ -53,7 +53,7 @@
     },
     {
       "name": "PrjGetOnDiskFileState",
-      "mapping": "public getOnDiskFileState runs native state inspection on a dedicated native thread and settles a napi-rs JsDeferred"
+      "mapping": "public getOnDiskFileState through the package-private bounded native executor and a napi-rs JsDeferred"
     },
     {
       "name": "PrjGetVirtualizationInstanceInfo",
@@ -73,7 +73,7 @@
     },
     {
       "name": "PrjUpdateFileIfNeeded",
-      "mapping": "public Provider.updateCachedItem through a dedicated native thread, structured blockers, and ProviderLifecycle context lease"
+      "mapping": "public Provider.updateCachedItem through the package-private bounded native executor, structured blockers, and ProviderLifecycle context lease"
     },
     {
       "name": "PrjWriteFileData",
