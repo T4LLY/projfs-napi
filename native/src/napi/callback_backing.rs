@@ -15,7 +15,8 @@ use napi_derive::napi;
 
 use crate::{
     backing::{
-        BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
+        BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingRetirement,
+        BackingSource,
         DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
     },
     namespace::{NamespaceEntry, PlaceholderInfo},
@@ -144,9 +145,9 @@ struct CallbackBacking {
     get_placeholder: Arc<PlaceholderCallback>,
     enumerate_directory: Arc<EnumerationCallback>,
     read_file: Arc<FileReadCallback>,
-    pending_placeholders: Mutex<HashMap<u64, BackingCompletion<Option<PlaceholderInfo>>>>,
-    pending_directories: Mutex<HashMap<u64, BackingCompletion<Vec<NamespaceEntry>>>>,
-    pending_file_reads: Mutex<HashMap<u64, PendingFileRead>>,
+    pending_placeholders: Arc<Mutex<HashMap<u64, BackingCompletion<Option<PlaceholderInfo>>>>>,
+    pending_directories: Arc<Mutex<HashMap<u64, BackingCompletion<Vec<NamespaceEntry>>>>>,
+    pending_file_reads: Arc<Mutex<HashMap<u64, PendingFileRead>>>,
 }
 
 impl CallbackBacking {
@@ -161,9 +162,9 @@ impl CallbackBacking {
             get_placeholder,
             enumerate_directory,
             read_file,
-            pending_placeholders: Mutex::new(HashMap::new()),
-            pending_directories: Mutex::new(HashMap::new()),
-            pending_file_reads: Mutex::new(HashMap::new()),
+            pending_placeholders: Arc::new(Mutex::new(HashMap::new())),
+            pending_directories: Arc::new(Mutex::new(HashMap::new())),
+            pending_file_reads: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -283,7 +284,10 @@ impl CallbackBacking {
             return BackingDispatch::fail(dispatch_error("placeholder", status));
         }
 
-        BackingDispatch::pending()
+        BackingDispatch::pending_with(pending_retirement(
+            &self.pending_placeholders,
+            request_id,
+        ))
     }
 
     fn dispatch_directory(
@@ -309,7 +313,10 @@ impl CallbackBacking {
             return BackingDispatch::fail(dispatch_error("directory enumeration", status));
         }
 
-        BackingDispatch::pending()
+        BackingDispatch::pending_with(pending_retirement(
+            &self.pending_directories,
+            request_id,
+        ))
     }
 
     fn dispatch_file_read(
@@ -343,7 +350,10 @@ impl CallbackBacking {
             return BackingDispatch::fail(dispatch_error("file read", status));
         }
 
-        BackingDispatch::pending()
+        BackingDispatch::pending_with(pending_retirement(
+            &self.pending_file_reads,
+            request_id,
+        ))
     }
 }
 
@@ -382,6 +392,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn remove_pending<T>(pending: &Mutex<HashMap<u64, T>>, request_id: u64) -> Option<T> {
     lock(pending).remove(&request_id)
+}
+
+fn pending_retirement<T: Send + 'static>(
+    pending: &Arc<Mutex<HashMap<u64, T>>>,
+    request_id: u64,
+) -> BackingRetirement {
+    let pending = Arc::downgrade(pending);
+    BackingRetirement::new(move || {
+        if let Some(pending) = pending.upgrade() {
+            let _ = remove_pending(pending.as_ref(), request_id);
+        }
+    })
 }
 
 fn take_pending<T>(
@@ -446,6 +468,30 @@ mod tests {
         assert!(take_pending(&pending, 7, "file read").is_err());
         item.completion.complete(Ok(FileData::new(vec![1])));
         assert!(*observed.lock().expect("test mutex"));
+    }
+
+    #[test]
+    fn retirement_removes_pending_completion_without_running_it() {
+        let observed = Arc::new(Mutex::new(false));
+        let sink = Arc::clone(&observed);
+        let completion = BackingCompletion::new(move |_: Result<FileData, BackingError>| {
+            *sink.lock().expect("test mutex") = true;
+        });
+        let pending = Arc::new(Mutex::new(HashMap::from([
+            (
+                9,
+                PendingFileRead {
+                    expected_length: 1,
+                    completion,
+                },
+            ),
+        ])));
+        let retirement = pending_retirement(&pending, 9);
+
+        retirement.retire();
+
+        assert!(take_pending(pending.as_ref(), 9, "file read").is_err());
+        assert!(!*observed.lock().expect("test mutex"));
     }
 
     #[test]

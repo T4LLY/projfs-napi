@@ -278,7 +278,9 @@ impl RequiredCallbacks for ProviderRuntime {
                 );
                 hresult
             }
-            BackingDispatch::Pending => {
+            BackingDispatch::Pending(retirement) => {
+                self.commands
+                    .replace_backing_retirement(request_id, retirement);
                 record_diagnostic(
                     &self.diagnostics,
                     DiagnosticEvent::new(
@@ -320,7 +322,11 @@ impl RequiredCallbacks for ProviderRuntime {
             .get_placeholder(PlaceholderRequest::new(path.clone()), completion)
         {
             BackingDispatch::Complete(result) => Self::placeholder_result(context, &path, result),
-            BackingDispatch::Pending => HResult::from_win32(ERROR_IO_PENDING),
+            BackingDispatch::Pending(retirement) => {
+                self.commands
+                    .replace_backing_retirement(request_id, retirement);
+                HResult::from_win32(ERROR_IO_PENDING)
+            }
         }
     }
 
@@ -387,7 +393,11 @@ impl RequiredCallbacks for ProviderRuntime {
                 write_alignment,
                 result,
             ),
-            BackingDispatch::Pending => HResult::from_win32(ERROR_IO_PENDING),
+            BackingDispatch::Pending(retirement) => {
+                self.commands
+                    .replace_backing_retirement(request_id, retirement);
+                HResult::from_win32(ERROR_IO_PENDING)
+            }
         }
     }
 
@@ -416,7 +426,11 @@ impl RequiredCallbacks for ProviderRuntime {
             .get_placeholder(PlaceholderRequest::new(path), completion)
         {
             BackingDispatch::Complete(result) => Self::query_result(result),
-            BackingDispatch::Pending => HResult::from_win32(ERROR_IO_PENDING),
+            BackingDispatch::Pending(retirement) => {
+                self.commands
+                    .replace_backing_retirement(request_id, retirement);
+                HResult::from_win32(ERROR_IO_PENDING)
+            }
         }
     }
 }
@@ -581,7 +595,12 @@ impl HydrationOperation {
                         return error;
                     }
                 }
-                BackingDispatch::Pending => return HResult::from_win32(ERROR_IO_PENDING),
+                BackingDispatch::Pending(retirement) => {
+                    self.runtime
+                        .commands
+                        .replace_backing_retirement(self.request_id, retirement);
+                    return HResult::from_win32(ERROR_IO_PENDING);
+                }
             }
         }
     }
@@ -614,7 +633,12 @@ impl HydrationOperation {
                         return;
                     }
                 },
-                BackingDispatch::Pending => return,
+                BackingDispatch::Pending(retirement) => {
+                    self.runtime
+                        .commands
+                        .replace_backing_retirement(self.request_id, retirement);
+                    return;
+                }
             }
         }
     }
