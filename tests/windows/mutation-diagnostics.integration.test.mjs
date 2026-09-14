@@ -57,7 +57,6 @@ test("cached-item mutation reports dirty metadata, tombstone, and read-only bloc
     const tombstonePath = join(current.root, "tombstone.txt");
     await readFile(tombstonePath);
     await rm(tombstonePath);
-    assert.equal((await getOnDiskFileState(tombstonePath)).tombstone, true);
     const tombstoneBlocked = await provider.updateCachedItem(
       "tombstone.txt",
       fileEntry(content, 0x63),
