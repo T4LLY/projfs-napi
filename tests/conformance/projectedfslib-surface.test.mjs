@@ -30,6 +30,7 @@ const callbackExampleUrl = new URL(
 const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
 const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
 const nativeStateUrl = new URL("../../native/src/napi/state.rs", import.meta.url);
+const nativeExecutorUrl = new URL("../../native/src/napi/executor.rs", import.meta.url);
 const nativeProviderUrl = new URL("../../native/src/napi/provider.rs", import.meta.url);
 const nativeNotificationUrl = new URL("../../native/src/napi/notification.rs", import.meta.url);
 const nativeDiagnosticsUrl = new URL("../../native/src/napi/diagnostics.rs", import.meta.url);
@@ -182,9 +183,10 @@ const phase21Mapped = [
 ];
 
 test("phase 21 on-disk state inspection is mapped through an async public boundary", async () => {
-  const [inventory, nativeState, publicState] = await Promise.all([
+  const [inventory, nativeState, nativeExecutor, publicState] = await Promise.all([
     loadInventory(),
     readFile(nativeStateUrl, "utf8"),
+    readFile(nativeExecutorUrl, "utf8"),
     readFile(publicStateUrl, "utf8"),
   ]);
   for (const [collection, name] of phase21Mapped) {
@@ -193,7 +195,9 @@ test("phase 21 on-disk state inspection is mapped through an async public bounda
     assert.equal(typeof entry.mapping, "string", `${name} must have an implementation mapping`);
     assert.equal("gap" in entry, false, `${name} must not remain a support gap`);
   }
-  assert.match(nativeState, /thread::spawn\(move \|\|/);
+  assert.match(nativeState, /submit_native_operation\(move \|\|/);
+  assert.match(nativeExecutor, /thread::available_parallelism\(\)/);
+  assert.match(nativeExecutor, /mpsc::channel::<NativeJob>\(\)/);
   assert.match(nativeState, /create_deferred::<NativeOnDiskState, _>/);
   assert.doesNotMatch(nativeState, /AsyncTask/);
   assert.match(nativeState, /inspect_on_disk\(&path\)/);
@@ -207,9 +211,10 @@ const phase22Mapped = [
 ];
 
 test("phase 22 cached-item mutation is mapped through leased async provider operations", async () => {
-  const [inventory, nativeProvider, lifecycle, publicProvider, publicState] = await Promise.all([
+  const [inventory, nativeProvider, nativeExecutor, lifecycle, publicProvider, publicState] = await Promise.all([
     loadInventory(),
     readFile(nativeProviderUrl, "utf8"),
+    readFile(nativeExecutorUrl, "utf8"),
     readFile(providerLifecycleUrl, "utf8"),
     readFile(publicProviderUrl, "utf8"),
     readFile(publicStateUrl, "utf8"),
@@ -224,7 +229,8 @@ test("phase 22 cached-item mutation is mapped through leased async provider oper
   assert.match(nativeProvider, /pub fn update_cached_item/);
   assert.match(nativeProvider, /pub fn delete_cached_item/);
   assert.match(nativeProvider, /context_lease\(\)/);
-  assert.match(nativeProvider, /thread::spawn\(move \|\|/);
+  assert.match(nativeProvider, /submit_native_operation\(move \|\|/);
+  assert.match(nativeExecutor, /NativeOperationExecutor/);
   assert.match(nativeProvider, /pub fn drain_operations/);
   assert.match(lifecycle, /begin_operation_drain/);
   assert.match(lifecycle, /operations\.wait_for_idle\(\)/);
