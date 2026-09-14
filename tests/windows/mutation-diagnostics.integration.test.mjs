@@ -76,9 +76,18 @@ test("cached-item mutation reports dirty metadata, tombstone, and read-only bloc
     await readFile(readOnlyPath);
     await chmod(readOnlyPath, 0o444);
     try {
+      // ProjectedFSLib documents `failureReason` as a code describing why an
+      // update was blocked, but it does not promise that every simultaneous
+      // PRJ_UPDATE_FAILURE_CAUSE_* condition is ORed into one result. On real
+      // Windows, changing the DOS read-only attribute also makes this
+      // placeholder metadata dirty, and PrjUpdateFileIfNeeded can report
+      // DIRTY_METADATA before READ_ONLY. Permit dirty metadata in this probe
+      // so the test observes the read-only blocker itself instead of relying
+      // on undocumented aggregation/ordering of failure causes.
       const readOnlyBlocked = await provider.updateCachedItem(
         "readonly.txt",
         fileEntry(content, 0x65),
+        { allowDirtyMetadata: true },
       );
       assert.equal(readOnlyBlocked.applied, false);
       assert.equal(readOnlyBlocked.blockers.readOnly, true);
