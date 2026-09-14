@@ -44,6 +44,10 @@ impl NativeOperationExecutor {
 fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<NativeJob>>>) {
     loop {
         let job = {
+            // The mutex protects only the mpsc receiver. No submitted job runs
+            // while it is held, so there is no package state invariant to
+            // reconstruct if the guard was poisoned; recovering the receiver
+            // is safe and keeps the bounded worker set available.
             let receiver = receiver
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());

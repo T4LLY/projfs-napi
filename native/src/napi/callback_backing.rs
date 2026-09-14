@@ -394,6 +394,9 @@ impl BackingSource for CallbackBacking {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Pending callback maps use one request id as their only ownership index;
+    // no provider command phase is encoded in this mutex. Recovering the guard
+    // avoids stranding unrelated JS completions after a contained panic.
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),

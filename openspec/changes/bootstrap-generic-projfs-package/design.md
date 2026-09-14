@@ -244,6 +244,8 @@ The Windows adapter owns the `PRJ_CALLBACKS` table and the raw `InstanceContext`
 
 Callback trampolines convert raw callback arguments into lifetime-safe wrapper values before dispatch. A panic is contained at the FFI boundary and becomes `E_FAIL` rather than unwinding through ProjectedFSLib. Optional query, notification, and cancellation callbacks remain unset until their owning phases implement the corresponding semantics.
 
+Mutex poison handling follows the ownership invariants of the guarded state rather than a repository-wide "always recover" rule. `CommandCoordinator` deliberately fails closed after poison because its command map, request index, phases, cancellation state, retirement handles, and native-access claims must agree for exactly-once completion and virtualization-context safety; blindly accepting a poisoned registry could violate those invariants. Disposable directory-enumeration sessions instead recover by discarding the entire poisoned session map and clearing the poison marker, so stale enumeration ids fail while later `START_DIRECTORY_ENUMERATION` callbacks can establish clean sessions. Single-index callback/notification pending maps, the scalar provider-operation tracker, and the native executor receiver may recover their guards because they do not encode a second cross-structure ownership graph and execute no external provider code while those mutexes are held.
+
 Shutdown ordering is fixed as:
 
 1. mark the callback instance as stopping so newly entering required callbacks fail with `ERROR_OPERATION_ABORTED`;

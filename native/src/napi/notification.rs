@@ -357,6 +357,9 @@ fn notification_set(values: Vec<NativeNotificationKind>) -> NotificationSet {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Notification completions are independently keyed one-shot entries.
+    // Recovering this single map does not reconstruct command-phase state; the
+    // CommandCoordinator remains the fail-closed owner of those invariants.
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),

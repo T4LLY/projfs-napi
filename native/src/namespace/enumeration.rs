@@ -99,9 +99,23 @@ impl DirectoryEnumerations {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<u128, EnumerationSession>> {
-        self.sessions
-            .lock()
-            .expect("directory enumeration mutex poisoned")
+        match self.sessions.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                // Enumeration sessions are disposable protocol state. A panic
+                // while one session is being advanced can leave its bookmark
+                // or captured search expression logically inconsistent even
+                // though the HashMap itself remains memory-safe. Do not resume
+                // from that state: discard every in-flight session, clear the
+                // poison marker, and allow later START callbacks to establish
+                // fresh sessions. Existing enumeration ids fail closed until
+                // the OS starts them again.
+                let mut sessions = poisoned.into_inner();
+                sessions.clear();
+                self.sessions.clear_poison();
+                sessions
+            }
+        }
     }
 }
 
@@ -278,6 +292,8 @@ pub(crate) enum EnumerationError {
 
 #[cfg(test)]
 mod tests {
+    use std::{sync::Arc, thread};
+
     use super::*;
     use crate::namespace::entry::{EntryKind, EntryMetadata, NamespaceEntry};
 
@@ -333,6 +349,36 @@ mod tests {
             enumerations.end(id),
             Err(EnumerationError::UnknownEnumeration)
         ));
+    }
+
+    #[test]
+    fn poisoned_session_state_is_discarded_before_enumeration_recovers() {
+        let enumerations = Arc::new(DirectoryEnumerations::default());
+        let stale_id = GuidValue::from_u128(0x1111);
+        enumerations.start(stale_id).expect("start stale session");
+
+        let poisoned = enumerations.clone();
+        let panic = thread::spawn(move || {
+            let _guard = poisoned.sessions.lock().expect("lock before poisoning");
+            panic!("poison enumeration sessions");
+        })
+        .join();
+        assert!(panic.is_err());
+
+        // The first post-poison access drops all possibly inconsistent session
+        // state. The stale id therefore cannot be resumed or ended as if it
+        // were still trustworthy.
+        assert!(matches!(
+            enumerations.end(stale_id),
+            Err(EnumerationError::UnknownEnumeration)
+        ));
+
+        // clear_poison() makes recovery one-shot: future sessions use the
+        // normal lock path and retain ordinary start/end ownership.
+        let fresh_id = GuidValue::from_u128(0x2222);
+        assert!(enumerations.start(fresh_id).is_ok());
+        assert!(enumerations.end(fresh_id).is_ok());
+        assert!(!enumerations.sessions.is_poisoned());
     }
 
     #[test]
