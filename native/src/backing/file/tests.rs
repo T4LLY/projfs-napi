@@ -1,6 +1,7 @@
     use std::{
         fs,
-        time::{SystemTime, UNIX_EPOCH},
+        sync::mpsc,
+        time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
     use crate::{
@@ -47,8 +48,21 @@
         path
     }
 
-    fn completion<T: Send + 'static>() -> BackingCompletion<T> {
-        BackingCompletion::new(|_| panic!("native file backing must complete inline"))
+    fn inline_completion<T: Send + 'static>() -> BackingCompletion<T> {
+        BackingCompletion::new(|_| panic!("operation must complete inline"))
+    }
+
+    fn deferred_completion<T: Send + 'static>() -> (
+        BackingCompletion<T>,
+        mpsc::Receiver<Result<T, BackingError>>,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        (
+            BackingCompletion::new(move |result| {
+                tx.send(result).expect("deliver deferred backing result");
+            }),
+            rx,
+        )
     }
 
     #[test]
@@ -60,13 +74,18 @@
         ])
         .expect("backing");
 
+        let (completion, result) = deferred_completion();
         let dispatch = backing.read_file(
             FileReadRequest::new("SRC\\A.BIN", 3, 4),
-            completion(),
+            completion,
         );
-        let BackingDispatch::Complete(Ok(data)) = dispatch else {
-            panic!("inline file data");
+        let BackingDispatch::Pending(Some(_retirement)) = dispatch else {
+            panic!("deferred file data");
         };
+        let data = result
+            .recv_timeout(Duration::from_secs(1))
+            .expect("file read completion")
+            .expect("file read result");
         assert_eq!(data.as_slice(), b"3456");
 
         fs::remove_file(source).expect("remove temp file");
@@ -84,7 +103,7 @@
 
         let dispatch = backing.enumerate_directory(
             DirectoryEnumerationRequest::new("SRC"),
-            completion(),
+            inline_completion(),
         );
         let BackingDispatch::Complete(Ok(entries)) = dispatch else {
             panic!("inline directory entries");
@@ -128,7 +147,7 @@
 
         let dispatch = backing.get_placeholder(
             PlaceholderRequest::new("ENTRY-4095"),
-            completion(),
+            inline_completion(),
         );
         let BackingDispatch::Complete(Ok(Some(_))) = dispatch else {
             panic!("case-insensitive lookup in large sibling set");
@@ -171,13 +190,18 @@
             .expect("backing");
         fs::write(&source, b"abc").expect("truncate source");
 
+        let (completion, result) = deferred_completion();
         let dispatch = backing.read_file(
             FileReadRequest::new("file.bin", 0, 3),
-            completion(),
+            completion,
         );
-        let BackingDispatch::Complete(Err(error)) = dispatch else {
-            panic!("size drift error");
+        let BackingDispatch::Pending(Some(_retirement)) = dispatch else {
+            panic!("deferred size drift check");
         };
+        let error = result
+            .recv_timeout(Duration::from_secs(1))
+            .expect("size drift completion")
+            .expect_err("size drift error");
         assert_eq!(error.kind(), BackingErrorKind::InvalidData);
 
         fs::remove_file(source).expect("remove temp file");
@@ -199,7 +223,7 @@
 
         let dispatch = backing.get_placeholder(
             PlaceholderRequest::new("LINK"),
-            completion(),
+            inline_completion(),
         );
         assert!(matches!(dispatch, BackingDispatch::Complete(Ok(Some(_)))));
     }

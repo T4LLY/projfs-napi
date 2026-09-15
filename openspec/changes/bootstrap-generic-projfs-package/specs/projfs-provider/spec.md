@@ -43,6 +43,13 @@ The package SHALL support both a native file-backed mode for projected content t
 - **WHEN** ProjFS requests a byte range for an entry backed by a local file
 - **THEN** the package SHALL be capable of serving the requested range without requiring a host-language content callback for that read
 
+#### Scenario: Native file-backed read performs blocking filesystem I/O
+
+- **WHEN** a non-zero native file-backed range requires local filesystem I/O
+- **THEN** the package SHALL defer that filesystem I/O from the originating ProjFS callback thread through a package-owned native-file worker lane
+- **AND** the provider command SHALL use the common pending backing-completion contract until that read settles
+- **AND** cancellation or shutdown SHALL retire the backing continuation so a late worker result cannot reacquire provider command or virtualization-context ownership
+
 #### Scenario: Callback-backed provider
 
 - **WHEN** a consumer supplies dynamic provider callbacks

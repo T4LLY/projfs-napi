@@ -365,18 +365,6 @@ impl NativeFileBacking {
             )
         })
     }
-
-    fn read_source(
-        &self,
-        entry: &IndexedEntry,
-        request: &FileReadRequest,
-    ) -> Result<FileData, BackingError> {
-        io::read_source(
-            entry.source_path.as_ref(),
-            entry.placeholder.metadata().file_size(),
-            request,
-        )
-    }
 }
 
 impl BackingSource for NativeFileBacking {
@@ -408,20 +396,25 @@ impl BackingSource for NativeFileBacking {
     fn read_file(
         &self,
         request: FileReadRequest,
-        _completion: BackingCompletion<FileData>,
+        completion: BackingCompletion<FileData>,
     ) -> BackingDispatch<FileData> {
-        let result = self
-            .resolve_request(request.path())
-            .and_then(|entry| {
-                entry.ok_or_else(|| {
-                    BackingError::new(
-                        BackingErrorKind::NotFound,
-                        format!("projected file not found: {:?}", request.path()),
-                    )
-                })
-            })
-            .and_then(|entry| self.read_source(entry, &request));
-        BackingDispatch::Complete(result)
+        let entry = match self.resolve_request(request.path()) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => {
+                return BackingDispatch::fail(BackingError::new(
+                    BackingErrorKind::NotFound,
+                    format!("projected file not found: {:?}", request.path()),
+                ));
+            }
+            Err(error) => return BackingDispatch::fail(error),
+        };
+
+        io::dispatch_read(
+            entry.source_path.clone(),
+            entry.placeholder.metadata().file_size(),
+            request,
+            completion,
+        )
     }
 }
 

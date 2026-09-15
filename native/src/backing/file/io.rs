@@ -1,28 +1,140 @@
 use std::{
     fs::File,
     os::windows::fs::FileExt,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    thread,
 };
 
-use crate::namespace::{EntryKind, PlaceholderInfo};
+use crate::{
+    executor::{BlockingExecutor, ExecutorStartError},
+    namespace::{EntryKind, PlaceholderInfo},
+};
 
-use super::super::{BackingError, BackingErrorKind, FileData, FileReadRequest};
+use super::super::{
+    BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingRetirement, FileData,
+    FileReadRequest,
+};
 use super::NativeFileBackingBuildError;
 
-pub(super) fn read_source(
+pub(super) fn dispatch_read(
+    source_path: Option<PathBuf>,
+    projected_size: u64,
+    request: FileReadRequest,
+    completion: BackingCompletion<FileData>,
+) -> BackingDispatch<FileData> {
+    if let Err(error) = validate_read_request(source_path.as_ref(), projected_size, &request) {
+        return BackingDispatch::fail(error);
+    }
+    if request.length() == 0 {
+        return BackingDispatch::complete(FileData::new(Vec::new()));
+    }
+
+    let executor = match native_file_executor() {
+        Ok(executor) => executor,
+        Err(error) => return BackingDispatch::fail(error),
+    };
+    let pending = Arc::new(PendingFileRead::new(completion));
+    let worker_pending = pending.clone();
+
+    let submit = executor.submit(move || {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            read_source(source_path.as_ref(), projected_size, &request)
+        }))
+        .unwrap_or_else(|_| {
+            Err(BackingError::new(
+                BackingErrorKind::Unavailable,
+                "native file backing read panicked",
+            ))
+        });
+        worker_pending.complete(result);
+    });
+
+    if submit.is_err() {
+        return BackingDispatch::fail(BackingError::new(
+            BackingErrorKind::Unavailable,
+            "native file backing executor is unavailable",
+        ));
+    }
+
+    BackingDispatch::pending_with(PendingFileRead::retirement(&pending))
+}
+
+fn native_file_executor() -> Result<&'static BlockingExecutor, BackingError> {
+    static EXECUTOR: OnceLock<Result<BlockingExecutor, String>> = OnceLock::new();
+    let worker_count = thread::available_parallelism().map_or(1, |count| count.get());
+    EXECUTOR
+        .get_or_init(|| {
+            BlockingExecutor::new(worker_count, "projfs-native-file-io")
+                .map_err(executor_start_error_message)
+        })
+        .as_ref()
+        .map_err(|message| BackingError::new(BackingErrorKind::Unavailable, message.clone()))
+}
+
+fn executor_start_error_message(error: ExecutorStartError) -> String {
+    match error {
+        ExecutorStartError::ZeroWorkers => {
+            "native file backing executor requires at least one worker".to_owned()
+        }
+        ExecutorStartError::Spawn(error) => {
+            format!("failed to start native file backing worker: {error}")
+        }
+    }
+}
+
+struct PendingFileRead {
+    completion: Mutex<Option<BackingCompletion<FileData>>>,
+}
+
+impl PendingFileRead {
+    fn new(completion: BackingCompletion<FileData>) -> Self {
+        Self {
+            completion: Mutex::new(Some(completion)),
+        }
+    }
+
+    fn complete(&self, result: Result<FileData, BackingError>) {
+        let completion = lock_completion(&self.completion).take();
+        if let Some(completion) = completion {
+            completion.complete(result);
+        }
+    }
+
+    fn retirement(pending: &Arc<Self>) -> BackingRetirement {
+        let pending = Arc::downgrade(pending);
+        BackingRetirement::new(move || {
+            if let Some(pending) = pending.upgrade() {
+                let _ = lock_completion(&pending.completion).take();
+            }
+        })
+    }
+}
+
+fn lock_completion<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // One pending read owns only one completion continuation. Poison recovery
+    // cannot violate provider command ownership because the CommandCoordinator
+    // independently owns cancellation, native access, and final completion.
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn validate_read_request(
     source_path: Option<&PathBuf>,
     projected_size: u64,
     request: &FileReadRequest,
-) -> Result<FileData, BackingError> {
-    let source_path = source_path.ok_or_else(|| {
-        BackingError::new(
+) -> Result<(), BackingError> {
+    if source_path.is_none() {
+        return Err(BackingError::new(
             BackingErrorKind::InvalidData,
             format!(
                 "projected path is not backed by file data: {:?}",
                 request.path()
             ),
-        )
-    })?;
+        ));
+    }
     let end = request
         .byte_offset()
         .checked_add(request.length() as u64)
@@ -43,6 +155,16 @@ pub(super) fn read_source(
             ),
         ));
     }
+    Ok(())
+}
+
+pub(super) fn read_source(
+    source_path: Option<&PathBuf>,
+    projected_size: u64,
+    request: &FileReadRequest,
+) -> Result<FileData, BackingError> {
+    validate_read_request(source_path, projected_size, request)?;
+    let source_path = source_path.expect("validated source path");
     if request.length() == 0 {
         return Ok(FileData::new(Vec::new()));
     }
@@ -157,4 +279,47 @@ fn io_error(path: &Path, error: std::io::Error) -> BackingError {
         _ => BackingErrorKind::Other,
     };
     BackingError::new(kind, format!("backing file {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use super::*;
+
+    fn pending_completion() -> (
+        Arc<PendingFileRead>,
+        mpsc::Receiver<Result<FileData, BackingError>>,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let completion = BackingCompletion::new(move |result| {
+            tx.send(result).expect("deliver pending file read result");
+        });
+        (Arc::new(PendingFileRead::new(completion)), rx)
+    }
+
+    #[test]
+    fn retirement_discards_late_file_read_completion() {
+        let (pending, result) = pending_completion();
+        PendingFileRead::retirement(&pending).retire();
+
+        pending.complete(Ok(FileData::new(vec![1, 2, 3])));
+
+        assert!(result.recv_timeout(Duration::from_millis(20)).is_err());
+    }
+
+    #[test]
+    fn pending_file_read_completion_is_one_shot() {
+        let (pending, result) = pending_completion();
+
+        pending.complete(Ok(FileData::new(vec![1])));
+        pending.complete(Ok(FileData::new(vec![2])));
+
+        let data = result
+            .recv_timeout(Duration::from_secs(1))
+            .expect("first completion")
+            .expect("successful file data");
+        assert_eq!(data.as_slice(), &[1]);
+        assert!(result.try_recv().is_err());
+    }
 }
