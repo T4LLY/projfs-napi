@@ -227,6 +227,19 @@ public static class ProjfsTestTokenPrivileges
 
 [ProjfsTestTokenPrivileges]::Enable('SeCreateSymbolicLinkPrivilege')
 
-$node = (Get-Command node.exe -ErrorAction Stop).Source
-& $node (Join-Path $PSScriptRoot 'run.mjs') '--reproduce-symlink-privilege'
-exit $LASTEXITCODE
+# Keep this launcher outside npm until after the privilege is enabled. The Windows
+# integration runner intentionally resolves npm from npm_execpath, so start npm as
+# a child of this process rather than invoking run.mjs directly.
+$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+
+Push-Location $projectRoot
+try {
+    & $npm 'run' 'test:windows' '--' '--reproduce-symlink-privilege'
+    $exitCode = $LASTEXITCODE
+}
+finally {
+    Pop-Location
+}
+
+exit $exitCode
