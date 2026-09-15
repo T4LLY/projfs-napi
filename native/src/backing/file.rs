@@ -368,6 +368,10 @@ impl NativeFileBacking {
 }
 
 impl BackingSource for NativeFileBacking {
+    fn max_file_read_length(&self) -> u32 {
+        io::max_file_read_length()
+    }
+
     fn get_placeholder(
         &self,
         request: PlaceholderRequest,

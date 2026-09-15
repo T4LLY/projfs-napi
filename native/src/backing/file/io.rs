@@ -18,6 +18,23 @@ use super::super::{
 };
 use super::NativeFileBackingBuildError;
 
+#[cfg(debug_assertions)]
+use std::ffi::OsString;
+
+#[cfg(debug_assertions)]
+const TEST_READ_CAP_MIB_ENV: &str = "PROJFS_TEST_NATIVE_FILE_READ_MAX_MIB";
+#[cfg(debug_assertions)]
+const TEST_WORKER_COUNT_ENV: &str = "PROJFS_TEST_NATIVE_FILE_WORKER_COUNT";
+
+pub(super) fn max_file_read_length() -> u32 {
+    #[cfg(debug_assertions)]
+    if let Some(value) = debug_mib_override(std::env::var_os(TEST_READ_CAP_MIB_ENV)) {
+        return value;
+    }
+
+    u32::MAX
+}
+
 pub(super) fn dispatch_read(
     source_path: Option<PathBuf>,
     projected_size: u64,
@@ -63,7 +80,18 @@ pub(super) fn dispatch_read(
 
 fn native_file_executor() -> Result<&'static BlockingExecutor, BackingError> {
     static EXECUTOR: OnceLock<Result<BlockingExecutor, String>> = OnceLock::new();
-    let worker_count = thread::available_parallelism().map_or(1, |count| count.get());
+    let worker_count = {
+        #[cfg(debug_assertions)]
+        if let Some(value) = debug_worker_count_override(std::env::var_os(TEST_WORKER_COUNT_ENV)) {
+            value
+        } else {
+            thread::available_parallelism().map_or(1, |count| count.get())
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            thread::available_parallelism().map_or(1, |count| count.get())
+        }
+    };
     EXECUTOR
         .get_or_init(|| {
             BlockingExecutor::new(worker_count, "projfs-native-file-io")
@@ -71,6 +99,24 @@ fn native_file_executor() -> Result<&'static BlockingExecutor, BackingError> {
         })
         .as_ref()
         .map_err(|message| BackingError::new(BackingErrorKind::Unavailable, message.clone()))
+}
+
+#[cfg(debug_assertions)]
+fn debug_mib_override(raw: Option<OsString>) -> Option<u32> {
+    let raw = raw?.into_string().ok()?;
+    let mib = raw.parse::<u64>().ok()?;
+    if mib == 0 {
+        return None;
+    }
+    let bytes = mib.checked_mul(1024 * 1024)?;
+    u32::try_from(bytes).ok()
+}
+
+#[cfg(debug_assertions)]
+fn debug_worker_count_override(raw: Option<OsString>) -> Option<usize> {
+    let raw = raw?.into_string().ok()?;
+    let workers = raw.parse::<usize>().ok()?;
+    (workers > 0).then_some(workers)
 }
 
 fn executor_start_error_message(error: ExecutorStartError) -> String {
@@ -296,6 +342,29 @@ mod tests {
             tx.send(result).expect("deliver pending file read result");
         });
         (Arc::new(PendingFileRead::new(completion)), rx)
+    }
+
+    #[test]
+    fn debug_read_cap_override_accepts_positive_mib_values() {
+        assert_eq!(
+            debug_mib_override(Some(OsString::from("4"))),
+            Some(4 * 1024 * 1024)
+        );
+        assert_eq!(debug_mib_override(Some(OsString::from("0"))), None);
+        assert_eq!(debug_mib_override(Some(OsString::from("invalid"))), None);
+    }
+
+    #[test]
+    fn debug_worker_count_override_requires_positive_integer() {
+        assert_eq!(
+            debug_worker_count_override(Some(OsString::from("3"))),
+            Some(3)
+        );
+        assert_eq!(debug_worker_count_override(Some(OsString::from("0"))), None);
+        assert_eq!(
+            debug_worker_count_override(Some(OsString::from("invalid"))),
+            None
+        );
     }
 
     #[test]
