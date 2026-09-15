@@ -7,8 +7,7 @@
   },
   "source": {
     "module": "windows_sys::Win32::Storage::ProjectedFileSystem",
-    "functionCount": 19,
-    "callbackCount": 8
+    "modulePath": "src/Windows/Win32/Storage/ProjectedFileSystem/mod.rs"
   },
   "functions": [
     {

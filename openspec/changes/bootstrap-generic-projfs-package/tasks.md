@@ -45,6 +45,7 @@
 - [x] 6.2 Map every inventoried capability to a package operation, callback, state transition, or explicitly tested internal behavior.
 - [x] 6.3 Cover lifecycle, enumeration, placeholders, hydration, notifications, cancellation, file state, virtualization instance information, negative-path cache control, and extended placeholder/symlink behavior.
 - [x] 6.4 Fail verification if any provider-facing capability in the pinned SDK is silently unmapped.
+- [x] 6.5 Derive callable and callback inventory completeness from the resolved pinned `windows-sys` binding source so an SDK addition cannot be omitted from both the inventory and its verification.
 
 ## 7. Verification and examples
 
