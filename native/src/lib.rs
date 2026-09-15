@@ -1,6 +1,9 @@
 mod napi;
 
 #[cfg(windows)]
+mod executor;
+
+#[cfg(windows)]
 mod backing;
 
 #[cfg(windows)]
