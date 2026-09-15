@@ -10,9 +10,15 @@ import { timeout } from "./integration-helpers.mjs";
 
 const capCase = fileURLToPath(new URL("./file-backing-cap-case.mjs", import.meta.url));
 const DEFAULT_SOURCE_SIZE_MIB = 256;
+const DEFAULT_MEASURED_ROUNDS = 3;
 const WRITE_CHUNK_BYTES = 4 * 1024 * 1024;
-const TIMEOUT_MS = 180_000;
+const CASE_TIMEOUT_MS = 180_000;
 const CAPS_MIB = [1, 4, 8];
+const ROUND_ORDERS = [
+  [1, 4, 8],
+  [4, 8, 1],
+  [8, 1, 4],
+];
 
 function sourceSizeMiB() {
   const raw = process.env.PROJFS_FILE_BACKING_MEASURE_MIB;
@@ -20,6 +26,16 @@ function sourceSizeMiB() {
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0 || value > 4096) {
     throw new Error("PROJFS_FILE_BACKING_MEASURE_MIB must be an integer from 1 through 4096");
+  }
+  return value;
+}
+
+function measuredRounds() {
+  const raw = process.env.PROJFS_FILE_BACKING_MEASURE_ROUNDS;
+  if (raw === undefined || raw === "") return DEFAULT_MEASURED_ROUNDS;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 9) {
+    throw new Error("PROJFS_FILE_BACKING_MEASURE_ROUNDS must be an integer from 1 through 9");
   }
   return value;
 }
@@ -58,28 +74,87 @@ async function runCase(sourcePath, sourceSize, capMiB) {
   let stderr = "";
   child.stdout.on("data", (chunk) => { stdout += chunk; });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const [code, signal] = await timeout(once(child, "exit"), `cap ${capMiB} MiB case timed out`, TIMEOUT_MS);
+  const [code, signal] = await timeout(
+    once(child, "exit"),
+    `cap ${capMiB} MiB case timed out`,
+    CASE_TIMEOUT_MS,
+  );
   assert.equal(signal, null, stderr.trim() || `cap ${capMiB} MiB case terminated by signal`);
   assert.equal(code, 0, stderr.trim() || `cap ${capMiB} MiB case failed`);
   const line = stdout.split(/\r?\n/u).find((value) => value.startsWith("FILE_BACKING_CAP_CASE "));
   assert.ok(line, `cap ${capMiB} MiB case did not report metrics: ${stdout.trim()}`);
-  return JSON.parse(line.slice("FILE_BACKING_CAP_CASE ".length));
+  const result = JSON.parse(line.slice("FILE_BACKING_CAP_CASE ".length));
+  assert.equal(result.capMiB, capMiB, "measurement case used an unexpected transfer cap");
+  assert.equal(result.workerCount, 1, "measurement case must use the single-worker fairness lane");
+  assert.equal(result.sourceSizeMiB, sourceSize / (1024 * 1024));
+  return result;
 }
 
-test("measure NativeFileBacking transfer-cap fairness", { timeout: TIMEOUT_MS * CAPS_MIB.length }, async (t) => {
+function median(values) {
+  assert.ok(values.length > 0, "median requires at least one sample");
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[middle];
+  return (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function fixed(value) {
+  return Number(value.toFixed(3));
+}
+
+function summarize(capMiB, samples) {
+  const sourceSizeMiB = samples[0].sourceSizeMiB;
+  const throughputMiBps = samples.map((sample) => sourceSizeMiB / (sample.loadReadMs / 1000));
+  return {
+    capMiB,
+    samples: samples.length,
+    medianIdleProbeMs: fixed(median(samples.map((sample) => sample.idleProbeMs))),
+    medianContendedProbeMs: fixed(median(samples.map((sample) => sample.contendedProbeMs))),
+    maxContendedProbeMs: fixed(Math.max(...samples.map((sample) => sample.contendedProbeMs))),
+    medianContentionRatio: fixed(median(samples.map((sample) => sample.contentionRatio))),
+    maxContentionRatio: fixed(Math.max(...samples.map((sample) => sample.contentionRatio))),
+    medianLoadReadMs: fixed(median(samples.map((sample) => sample.loadReadMs))),
+    medianThroughputMiBps: fixed(median(throughputMiBps)),
+    medianPeakRssDeltaMiB: fixed(median(samples.map((sample) => sample.peakRssDeltaMiB))),
+    maxPeakRssDeltaMiB: fixed(Math.max(...samples.map((sample) => sample.peakRssDeltaMiB))),
+    allProbesOverlappedLoad: samples.every(
+      (sample) => sample.overlapObservedAtProbeStart && sample.overlapObservedAtProbeEnd,
+    ),
+  };
+}
+
+test("measure NativeFileBacking transfer-cap fairness", async (t) => {
   const sizeMiB = sourceSizeMiB();
+  const rounds = measuredRounds();
   const sourceSize = sizeMiB * 1024 * 1024;
   const parent = await mkdtemp(join(tmpdir(), "projfs-file-backing-cap-"));
   const sourcePath = join(parent, "source.bin");
+
   try {
     await writeDenseFile(sourcePath, sourceSize);
-    const results = [];
+
+    // Warm the source once per candidate before recording samples. The source
+    // file is shared by every case, so this avoids making whichever cap runs
+    // first pay a unique cold-cache penalty.
     for (const capMiB of CAPS_MIB) {
-      const result = await runCase(sourcePath, sourceSize, capMiB);
-      results.push(result);
-      t.diagnostic(`FILE_BACKING_CAP ${JSON.stringify(result)}`);
+      await runCase(sourcePath, sourceSize, capMiB);
     }
-    t.diagnostic(`FILE_BACKING_CAP_SWEEP ${JSON.stringify(results)}`);
+
+    const samples = new Map(CAPS_MIB.map((capMiB) => [capMiB, []]));
+    for (let round = 0; round < rounds; round += 1) {
+      const order = ROUND_ORDERS[round % ROUND_ORDERS.length];
+      for (const capMiB of order) {
+        const result = await runCase(sourcePath, sourceSize, capMiB);
+        samples.get(capMiB).push(result);
+        t.diagnostic(`FILE_BACKING_CAP_SAMPLE round=${round + 1} ${JSON.stringify(result)}`);
+      }
+    }
+
+    const summaries = CAPS_MIB.map((capMiB) => summarize(capMiB, samples.get(capMiB)));
+    for (const summary of summaries) {
+      t.diagnostic(`FILE_BACKING_CAP_SUMMARY ${JSON.stringify(summary)}`);
+    }
+    t.diagnostic(`FILE_BACKING_CAP_SWEEP ${JSON.stringify({ sourceSizeMiB: sizeMiB, rounds, summaries })}`);
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
