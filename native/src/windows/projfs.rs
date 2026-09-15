@@ -353,7 +353,12 @@ impl VirtualizationContextRef {
     ) -> Result<()> {
         let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
         let destination = WideInput::from_os_str(destination_path, "destination_path")?;
-        let placeholder_info = PlaceholderInfoBuffer::new(file_basic_info, version, auxiliary)?;
+        let placeholder_info = PlaceholderInfoBuffer::new(
+            file_basic_info,
+            version,
+            auxiliary,
+            destination.serialized_size_bytes(),
+        )?;
 
         let hresult = if let Some(target) = symlink_target {
             let target = WideInput::from_os_str(target, "symlink_target")?;
@@ -398,7 +403,12 @@ impl VirtualizationContextRef {
     ) -> Result<CachedItemMutationResult> {
         let context = self.raw as PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
         let destination = WideInput::from_os_str(destination_path, "destination_path")?;
-        let placeholder_info = PlaceholderInfoBuffer::new(file_basic_info, version, auxiliary)?;
+        let placeholder_info = PlaceholderInfoBuffer::new(
+            file_basic_info,
+            version,
+            auxiliary,
+            destination.serialized_size_bytes(),
+        )?;
         let mut failure_reason = PRJ_UPDATE_FAILURE_CAUSE_NONE;
         let hresult = unsafe {
             PrjUpdateFileIfNeeded(
@@ -1545,6 +1555,10 @@ impl WideInput {
     fn as_ptr(&self) -> *const u16 {
         self.units.as_ptr()
     }
+
+    fn serialized_size_bytes(&self) -> usize {
+        self.units.len() * std::mem::size_of::<u16>()
+    }
 }
 
 #[cfg(test)]
@@ -1555,6 +1569,7 @@ mod tests {
     fn utf16_input_is_null_terminated() {
         let value = WideInput::from_os_str(OsStr::new("abc"), "value").expect("valid input");
         assert_eq!(value.units, vec![b'a' as u16, b'b' as u16, b'c' as u16, 0]);
+        assert_eq!(value.serialized_size_bytes(), 8);
     }
 
     #[test]

@@ -6,6 +6,7 @@ fn empty_auxiliary_data_keeps_optional_sections_zeroed() {
         FileBasicInfo::new(false, 42, 1, 2, 3, 4, 0x20),
         &PlaceholderVersion::new([0x11; 128], [0x22; 128]),
         &PlaceholderAuxiliaryData::default(),
+        0,
     )
     .expect("placeholder buffer");
     // SAFETY: the buffer owns a fully initialized PRJ_PLACEHOLDER_INFO for
@@ -40,6 +41,7 @@ fn placeholder_buffer_uses_variable_data_offsets_and_required_alignment() {
         FileBasicInfo::new(false, 42, 1, 2, 3, 4, 0x20),
         &PlaceholderVersion::new([0x11; 128], [0x22; 128]),
         &auxiliary,
+        0,
     )
     .expect("placeholder buffer");
     // SAFETY: the buffer owns a fully initialized PRJ_PLACEHOLDER_INFO and
@@ -55,6 +57,33 @@ fn placeholder_buffer_uses_variable_data_offsets_and_required_alignment() {
     assert_eq!(raw.EaInformation.EaBufferSize as usize, 12);
     assert_eq!(raw.SecurityInformation.SecurityBufferSize as usize, descriptor.len());
     assert!(buffer.size() as usize >= streams_offset + FILE_STREAM_INFORMATION_HEADER_SIZE);
+}
+
+#[test]
+fn security_descriptor_alignment_accounts_for_serialized_destination_prefix() {
+    let descriptor = {
+        let mut value = vec![0u8; SECURITY_DESCRIPTOR_RELATIVE_SIZE];
+        value[0] = SECURITY_DESCRIPTOR_REVISION;
+        value[2..4].copy_from_slice(&SE_SELF_RELATIVE.to_le_bytes());
+        value
+    };
+    let auxiliary = PlaceholderAuxiliaryData::new(vec![], Some(descriptor), vec![])
+        .expect("auxiliary data");
+
+    for (serialized_destination_size_bytes, expected_offset) in [(44usize, 336usize), (46, 338)] {
+        let buffer = PlaceholderInfoBuffer::new(
+            FileBasicInfo::new(false, 0, 1, 2, 3, 4, 0x20),
+            &PlaceholderVersion::new([0x11; 128], [0x22; 128]),
+            &auxiliary,
+            serialized_destination_size_bytes,
+        )
+        .expect("placeholder buffer");
+        // SAFETY: the buffer owns the initialized structure for this assertion.
+        let raw = unsafe { &*buffer.as_ptr() };
+        let offset = raw.SecurityInformation.OffsetToSecurityDescriptor as usize;
+        assert_eq!(offset, expected_offset);
+        assert_eq!((serialized_destination_size_bytes + offset) % 4, 0);
+    }
 }
 
 #[test]
