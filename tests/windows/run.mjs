@@ -8,9 +8,15 @@ const testsDirectory = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(testsDirectory, "../..");
 const measureFileBacking = process.argv.includes("--measure-file-backing");
 const measureCallbackDuplicates = process.argv.includes("--measure-callback-duplicates");
+const reproduceSymlinkPrivilege = process.argv.includes("--reproduce-symlink-privilege");
 
-if (measureFileBacking && measureCallbackDuplicates) {
-  throw new Error("select only one Windows measurement mode");
+const selectedModes = [
+  measureFileBacking,
+  measureCallbackDuplicates,
+  reproduceSymlinkPrivilege,
+].filter(Boolean).length;
+if (selectedModes > 1) {
+  throw new Error("select only one Windows measurement or reproduction mode");
 }
 
 if (process.platform !== "win32") {
@@ -47,16 +53,25 @@ if (process.platform !== "win32") {
       ? [join(testsDirectory, "file-backing-contention.measure.mjs")]
       : measureCallbackDuplicates
         ? [join(testsDirectory, "callback-duplicate-enumeration.measure.mjs")]
-        : (await readdir(testsDirectory))
-        .filter((name) => name.endsWith(".integration.test.mjs"))
-        .map((name) => join(testsDirectory, name));
+        : reproduceSymlinkPrivilege
+          ? [join(testsDirectory, "filesystem-features.integration.test.mjs")]
+          : (await readdir(testsDirectory))
+          .filter((name) => name.endsWith(".integration.test.mjs"))
+          .map((name) => join(testsDirectory, name));
     if (tests.length === 0) {
       throw new Error("no Windows integration tests were found");
     }
 
+    const nodeTestArgs = ["--test", "--test-concurrency=1"];
+    if (reproduceSymlinkPrivilege) {
+      nodeTestArgs.push(
+        "--test-name-pattern=^projected symlink preserves its target through enumeration and placeholder creation$",
+      );
+    }
+
     const exitCode = await runForExitCode(
       process.execPath,
-      ["--test", "--test-concurrency=1", ...tests],
+      [...nodeTestArgs, ...tests],
       projectRoot,
       {
         ...process.env,
