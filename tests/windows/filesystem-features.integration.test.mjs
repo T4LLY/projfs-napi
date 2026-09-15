@@ -24,6 +24,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const E_ACCESSDENIED = -2147024891;
+const E_NOT_SUPPORTED = -2147024846;
 
 const PLACEHOLDER_DIAGNOSTIC_STAGES = new Set([
   "nativeCallbackEntered",
@@ -108,16 +109,6 @@ async function assertEveryoneHasFullControl(path) {
       throw "projected file did not retain the supplied Everyone/FullControl DACL"
     }
   `, { PROJFS_TEST_PATH: path });
-}
-
-async function alternateStreams(path) {
-  const json = await runPowerShell(`
-    @(Get-Item -LiteralPath $env:PROJFS_TEST_PATH -Stream * |
-      Select-Object Stream, Length) | ConvertTo-Json -Compress
-  `, { PROJFS_TEST_PATH: path });
-  if (!json) return [];
-  const parsed = JSON.parse(json);
-  return Array.isArray(parsed) ? parsed : [parsed];
 }
 
 const symlinkPrivilegeState = process.env.PROJFS_WINDOWS_SYMLINK_PRIVILEGE ?? "unknown";
@@ -243,7 +234,7 @@ test("projected placeholder applies security descriptors across destination-path
   }
 });
 
-test("projected placeholder exposes alternate data stream metadata", async (t) => {
+test("verified Windows runtime rejects projected alternate data stream metadata", async () => {
   const current = await fixture();
   let provider;
   const diagnostics = [];
@@ -263,17 +254,27 @@ test("projected placeholder exposes alternate data stream metadata", async (t) =
       diagnostics: diagnosticOptions(diagnostics),
     });
 
-    const path = join(current.root, "streams.txt");
-    try {
-      await stat(path);
-      const streams = await alternateStreams(path);
-      const metadata = streams.find((stream) => stream.Stream === "metadata");
-      const preview = streams.find((stream) => stream.Stream === "preview");
-      assert.equal(metadata?.Length, 7);
-      assert.equal(preview?.Length, 13);
-    } catch (error) {
-      await reportPlaceholderFailure(t, diagnostics, "streams.txt", error);
-      throw error;
+    await assert.rejects(
+      stat(join(current.root, "streams.txt")),
+      (error) => error?.code === "ENOTSUP",
+    );
+
+    await waitFor(
+      () => diagnostics.some((event) =>
+        event.stage === "nativeCallbackReturned"
+        && event.operation === "getPlaceholderInfo"
+        && relativeEquals(event.path, "streams.txt")
+        && event.hresult === E_NOT_SUPPORTED),
+      "ProjFS did not report ERROR_NOT_SUPPORTED for projected alternate data streams",
+    );
+
+    const returned = diagnostics.filter((event) =>
+      event.stage === "nativeCallbackReturned"
+      && event.operation === "getPlaceholderInfo"
+      && relativeEquals(event.path, "streams.txt"));
+    assert.ok(returned.length > 0);
+    for (const event of returned) {
+      assert.equal(event.hresult, E_NOT_SUPPORTED);
     }
   } finally {
     await provider?.close();

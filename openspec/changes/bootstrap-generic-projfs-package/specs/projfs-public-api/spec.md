@@ -106,6 +106,11 @@ The public API SHALL represent file/directory identity, file size, all four Proj
 - **WHEN** a public entry contains named alternate data streams
 - **THEN** each public stream name SHALL be unqualified and the package SHALL preserve its size and allocation-size values while keeping the native `:name:$DATA` representation private
 
+#### Scenario: Native runtime rejects alternate data stream metadata
+
+- **WHEN** ProjectedFSLib rejects the encoded alternate-stream metadata with `ERROR_NOT_SUPPORTED`
+- **THEN** the package SHALL preserve that native failure instead of dropping the streams, fabricating filesystem state, or silently retrying without `StreamsInformation`
+
 ### Requirement: Callback backing accepts synchronous and asynchronous host results
 
 `CallbackBackingStore` SHALL accept either immediate values or promises for placeholder lookup, directory enumeration, and ranged file reads, and SHALL normalize both forms through the same native pending-operation contract.
