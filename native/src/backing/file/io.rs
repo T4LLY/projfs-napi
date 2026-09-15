@@ -52,14 +52,29 @@ pub(super) fn dispatch_read(
         Ok(executor) => executor,
         Err(error) => return BackingDispatch::fail(error),
     };
+    dispatch_deferred_read(executor, completion, move || {
+        read_source(source_path.as_ref(), projected_size, &request)
+    })
+}
+
+fn dispatch_deferred_read(
+    executor: &BlockingExecutor,
+    completion: BackingCompletion<FileData>,
+    read: impl FnOnce() -> Result<FileData, BackingError> + Send + 'static,
+) -> BackingDispatch<FileData> {
     let pending = Arc::new(PendingFileRead::new(completion));
     let worker_pending = pending.clone();
 
     let submit = executor.submit(move || {
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            read_source(source_path.as_ref(), projected_size, &request)
-        }))
-        .unwrap_or_else(|_| {
+        // Retirement before admission to a worker should avoid the local file
+        // operation entirely. If retirement races after this check, the read
+        // may finish, but `complete` still observes the retired continuation
+        // and discards the late result.
+        if !worker_pending.is_active() {
+            return;
+        }
+
+        let result = catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
             Err(BackingError::new(
                 BackingErrorKind::Unavailable,
                 "native file backing read panicked",
@@ -156,6 +171,10 @@ impl PendingFileRead {
         Self {
             completion: Mutex::new(Some(completion)),
         }
+    }
+
+    fn is_active(&self) -> bool {
+        lock_completion(&self.completion).is_some()
     }
 
     fn complete(&self, result: Result<FileData, BackingError>) {
@@ -345,80 +364,4 @@ fn io_error(path: &Path, error: std::io::Error) -> BackingError {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{sync::mpsc, time::Duration};
-
-    use super::*;
-
-    fn pending_completion() -> (
-        Arc<PendingFileRead>,
-        mpsc::Receiver<Result<FileData, BackingError>>,
-    ) {
-        let (tx, rx) = mpsc::channel();
-        let completion = BackingCompletion::new(move |result| {
-            tx.send(result).expect("deliver pending file read result");
-        });
-        (Arc::new(PendingFileRead::new(completion)), rx)
-    }
-
-    #[test]
-    fn executor_queue_saturation_fails_closed_as_unavailable() {
-        let error = executor_submit_error(ExecutorSubmitError::QueueFull);
-        assert_eq!(error.kind(), BackingErrorKind::Unavailable);
-        assert_eq!(error.to_string(), "native file backing executor queue is full");
-    }
-
-    #[test]
-    fn native_file_queue_capacity_tracks_worker_count() {
-        assert_eq!(native_file_queue_capacity(1), 1);
-        assert_eq!(native_file_queue_capacity(8), 8);
-    }
-
-    #[test]
-    fn debug_read_cap_override_accepts_positive_mib_values() {
-        assert_eq!(
-            debug_mib_override(Some(OsString::from("4"))),
-            Some(4 * 1024 * 1024)
-        );
-        assert_eq!(debug_mib_override(Some(OsString::from("0"))), None);
-        assert_eq!(debug_mib_override(Some(OsString::from("invalid"))), None);
-    }
-
-    #[test]
-    fn debug_worker_count_override_requires_positive_integer() {
-        assert_eq!(
-            debug_worker_count_override(Some(OsString::from("3"))),
-            Some(3)
-        );
-        assert_eq!(debug_worker_count_override(Some(OsString::from("0"))), None);
-        assert_eq!(
-            debug_worker_count_override(Some(OsString::from("invalid"))),
-            None
-        );
-    }
-
-    #[test]
-    fn retirement_discards_late_file_read_completion() {
-        let (pending, result) = pending_completion();
-        PendingFileRead::retirement(&pending).retire();
-
-        pending.complete(Ok(FileData::new(vec![1, 2, 3])));
-
-        assert!(result.recv_timeout(Duration::from_millis(20)).is_err());
-    }
-
-    #[test]
-    fn pending_file_read_completion_is_one_shot() {
-        let (pending, result) = pending_completion();
-
-        pending.complete(Ok(FileData::new(vec![1])));
-        pending.complete(Ok(FileData::new(vec![2])));
-
-        let data = result
-            .recv_timeout(Duration::from_secs(1))
-            .expect("first completion")
-            .expect("successful file data");
-        assert_eq!(data.as_slice(), &[1]);
-        assert!(result.try_recv().is_err());
-    }
-}
+mod tests;
