@@ -212,6 +212,13 @@ The native provider core SHALL create placeholders from domain-neutral basic met
 
 - **WHEN** a provider supplies one or more named alternate data streams
 - **THEN** the Windows adapter SHALL encode each stream as `:name:$DATA`, preserve its signed size/allocation-size fields, and align non-final stream records to an 8-byte boundary
+- **AND** the package SHALL preserve that encoded request through the native boundary rather than silently dropping or emulating stream metadata
+
+#### Scenario: Verified Windows runtime rejects projected alternate data stream metadata
+
+- **WHEN** Windows integration verification supplies non-empty `StreamsInformation` through the documented `PRJ_PLACEHOLDER_INFO` field on the currently verified runtime
+- **THEN** the observed ProjectedFSLib result SHALL be `ERROR_NOT_SUPPORTED` (`0x80070032`) and SHALL be classified as a Windows runtime limitation rather than an encoder success case
+- **AND** the integration check SHALL require that exact result instead of skipping the scenario, so a future successful implementation or different failure forces the runtime capability to be re-evaluated
 
 #### Scenario: Symbolic link is enumerated
 
