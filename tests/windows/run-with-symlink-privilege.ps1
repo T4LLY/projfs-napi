@@ -1,3 +1,5 @@
+param([switch]$StatusOnly)
+
 $ErrorActionPreference = 'Stop'
 
 Add-Type -TypeDefinition @'
@@ -139,6 +141,37 @@ public static class ProjfsTestTokenPrivileges
         }
     }
 
+    public static int Status(string privilegeName)
+    {
+        IntPtr tokenHandle;
+        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery, out tokenHandle))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcessToken failed");
+        }
+
+        try
+        {
+            Luid luid;
+            if (!LookupPrivilegeValue(null, privilegeName, out luid))
+            {
+                throw new Win32Exception(
+                    Marshal.GetLastWin32Error(),
+                    "LookupPrivilegeValue failed for " + privilegeName);
+            }
+
+            uint attributes;
+            if (!TryReadPrivilege(tokenHandle, luid, out attributes))
+            {
+                return 0;
+            }
+            return (attributes & SePrivilegeEnabled) != 0 ? 2 : 1;
+        }
+        finally
+        {
+            CloseHandle(tokenHandle);
+        }
+    }
+
     public static void Enable(string privilegeName)
     {
         IntPtr tokenHandle;
@@ -225,6 +258,16 @@ public static class ProjfsTestTokenPrivileges
 }
 '@
 
+if ($StatusOnly) {
+    switch ([ProjfsTestTokenPrivileges]::Status('SeCreateSymbolicLinkPrivilege')) {
+        0 { Write-Output 'absent' }
+        1 { Write-Output 'disabled' }
+        2 { Write-Output 'enabled' }
+        default { throw 'unexpected symbolic-link privilege state' }
+    }
+    exit 0
+}
+
 [ProjfsTestTokenPrivileges]::Enable('SeCreateSymbolicLinkPrivilege')
 
 # Keep this launcher outside npm until after the privilege is enabled. The Windows
@@ -235,7 +278,7 @@ $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
 Push-Location $projectRoot
 try {
-    & $npm 'run' 'test:windows' '--' '--reproduce-symlink-privilege'
+    & $npm 'run' 'test:windows' '--' '--require-symlink-privilege'
     $exitCode = $LASTEXITCODE
 }
 finally {

@@ -1,22 +1,24 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { access, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const testsDirectory = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(testsDirectory, "../..");
+const execFileAsync = promisify(execFile);
 const measureFileBacking = process.argv.includes("--measure-file-backing");
 const measureCallbackDuplicates = process.argv.includes("--measure-callback-duplicates");
-const reproduceSymlinkPrivilege = process.argv.includes("--reproduce-symlink-privilege");
+const requireSymlinkPrivilege = process.argv.includes("--require-symlink-privilege");
 
 const selectedModes = [
   measureFileBacking,
   measureCallbackDuplicates,
-  reproduceSymlinkPrivilege,
+  requireSymlinkPrivilege,
 ].filter(Boolean).length;
 if (selectedModes > 1) {
-  throw new Error("select only one Windows measurement or reproduction mode");
+  throw new Error("select only one Windows measurement or strict-verification mode");
 }
 
 if (process.platform !== "win32") {
@@ -24,6 +26,12 @@ if (process.platform !== "win32") {
   process.exitCode = 0;
 } else {
   await assertDevDependencies();
+  const symlinkPrivilege = await inspectSymlinkPrivilege();
+  if (requireSymlinkPrivilege && symlinkPrivilege !== "enabled") {
+    throw new Error(
+      `strict symlink verification requires enabled SeCreateSymbolicLinkPrivilege; current state is ${symlinkPrivilege}`,
+    );
+  }
   const workspace = await mkdtemp(join(tmpdir(), "projfs-windows-integration-"));
   try {
     const npm = npmInvocation();
@@ -53,29 +61,21 @@ if (process.platform !== "win32") {
       ? [join(testsDirectory, "file-backing-contention.measure.mjs")]
       : measureCallbackDuplicates
         ? [join(testsDirectory, "callback-duplicate-enumeration.measure.mjs")]
-        : reproduceSymlinkPrivilege
-          ? [join(testsDirectory, "filesystem-features.integration.test.mjs")]
-          : (await readdir(testsDirectory))
-          .filter((name) => name.endsWith(".integration.test.mjs"))
-          .map((name) => join(testsDirectory, name));
+        : (await readdir(testsDirectory))
+        .filter((name) => name.endsWith(".integration.test.mjs"))
+        .map((name) => join(testsDirectory, name));
     if (tests.length === 0) {
       throw new Error("no Windows integration tests were found");
     }
 
-    const nodeTestArgs = ["--test", "--test-concurrency=1"];
-    if (reproduceSymlinkPrivilege) {
-      nodeTestArgs.push(
-        "--test-name-pattern=^projected symlink preserves its target through enumeration and placeholder creation$",
-      );
-    }
-
     const exitCode = await runForExitCode(
       process.execPath,
-      [...nodeTestArgs, ...tests],
+      ["--test", "--test-concurrency=1", ...tests],
       projectRoot,
       {
         ...process.env,
         PROJFS_WINDOWS_TEST_ENTRY: join(sourceOutput, "index.js"),
+        PROJFS_WINDOWS_SYMLINK_PRIVILEGE: symlinkPrivilege,
       },
     );
     if (exitCode !== 0) {
@@ -84,6 +84,34 @@ if (process.platform !== "win32") {
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+}
+
+
+async function inspectSymlinkPrivilege() {
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      join(testsDirectory, "run-with-symlink-privilege.ps1"),
+      "-StatusOnly",
+    ],
+    {
+      cwd: projectRoot,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 1024 * 1024,
+    },
+  );
+
+  const state = stdout.trim();
+  if (!new Set(["absent", "disabled", "enabled"]).has(state)) {
+    throw new Error(`unexpected SeCreateSymbolicLinkPrivilege state: ${JSON.stringify(state)}`);
+  }
+  return state;
 }
 
 
