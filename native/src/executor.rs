@@ -1,6 +1,9 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, SyncSender, TrySendError},
+    },
     thread,
 };
 
@@ -13,16 +16,24 @@ pub(crate) enum ExecutorStartError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ExecutorUnavailable;
+pub(crate) enum ExecutorSubmitError {
+    QueueFull,
+    Unavailable,
+}
+
+enum ExecutorSender {
+    Unbounded(mpsc::Sender<ExecutorJob>),
+    Bounded(SyncSender<ExecutorJob>),
+}
 
 /// Package-owned worker pool for blocking native work.
 ///
 /// The pool bounds simultaneous work by `worker_count` and isolates panics so
-/// one submitted job cannot permanently shrink the worker set. Queue policy is
-/// deliberately not part of this primitive yet; callers own workload lanes and
-/// backpressure semantics.
+/// one submitted job cannot permanently shrink the worker set. Callers choose
+/// either the legacy unbounded admission policy or a bounded, non-blocking
+/// queue when the originating thread must never wait for executor capacity.
 pub(crate) struct BlockingExecutor {
-    sender: mpsc::Sender<ExecutorJob>,
+    sender: ExecutorSender,
 }
 
 impl BlockingExecutor {
@@ -35,6 +46,38 @@ impl BlockingExecutor {
         }
 
         let (sender, receiver) = mpsc::channel::<ExecutorJob>();
+        Self::start_workers(
+            ExecutorSender::Unbounded(sender),
+            receiver,
+            worker_count,
+            thread_name_prefix,
+        )
+    }
+
+    pub(crate) fn new_bounded(
+        worker_count: usize,
+        queue_capacity: usize,
+        thread_name_prefix: &str,
+    ) -> Result<Self, ExecutorStartError> {
+        if worker_count == 0 {
+            return Err(ExecutorStartError::ZeroWorkers);
+        }
+
+        let (sender, receiver) = mpsc::sync_channel::<ExecutorJob>(queue_capacity);
+        Self::start_workers(
+            ExecutorSender::Bounded(sender),
+            receiver,
+            worker_count,
+            thread_name_prefix,
+        )
+    }
+
+    fn start_workers(
+        sender: ExecutorSender,
+        receiver: mpsc::Receiver<ExecutorJob>,
+        worker_count: usize,
+        thread_name_prefix: &str,
+    ) -> Result<Self, ExecutorStartError> {
         let receiver = Arc::new(Mutex::new(receiver));
 
         for index in 0..worker_count {
@@ -51,10 +94,17 @@ impl BlockingExecutor {
     pub(crate) fn submit(
         &self,
         operation: impl FnOnce() + Send + 'static,
-    ) -> Result<(), ExecutorUnavailable> {
-        self.sender
-            .send(Box::new(operation))
-            .map_err(|_| ExecutorUnavailable)
+    ) -> Result<(), ExecutorSubmitError> {
+        let job = Box::new(operation);
+        match &self.sender {
+            ExecutorSender::Unbounded(sender) => sender
+                .send(job)
+                .map_err(|_| ExecutorSubmitError::Unavailable),
+            ExecutorSender::Bounded(sender) => sender.try_send(job).map_err(|error| match error {
+                TrySendError::Full(_) => ExecutorSubmitError::QueueFull,
+                TrySendError::Disconnected(_) => ExecutorSubmitError::Unavailable,
+            }),
+        }
     }
 }
 
@@ -147,6 +197,39 @@ mod tests {
                 .expect("job completion");
         }
         assert!(peak.load(Ordering::SeqCst) <= WORKERS);
+    }
+
+    #[test]
+    fn bounded_executor_rejects_full_queue_without_blocking() {
+        let executor =
+            BlockingExecutor::new_bounded(1, 1, "projfs-test-worker").expect("executor");
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (queued_tx, queued_rx) = mpsc::channel();
+
+        executor
+            .submit(move || {
+                entered_tx.send(()).expect("announce active job");
+                release_rx.recv().expect("release active job");
+            })
+            .expect("submit active job");
+        entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("active job started");
+
+        executor
+            .submit(move || queued_tx.send(()).expect("announce queued job"))
+            .expect("submit queued job");
+
+        assert_eq!(
+            executor.submit(|| {}),
+            Err(ExecutorSubmitError::QueueFull)
+        );
+
+        release_tx.send(()).expect("release active job");
+        queued_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("queued job completed");
     }
 
     #[test]

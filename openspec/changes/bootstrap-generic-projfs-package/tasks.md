@@ -54,3 +54,12 @@
 - [x] 7.3 Add a file-backed example that performs hydration without a JavaScript content callback.
 - [x] 7.4 Add a callback-backed example that implements a dynamic provider entirely through the public TypeScript contract.
 - [x] 7.5 Verify the repository contains no demand-runtime imports, types, or application-specific workspace semantics.
+
+## 8. Native file I/O performance hardening
+
+- [x] 8.1 Extract the reusable blocking worker-pool primitive below the N-API boundary without changing existing native-operation behavior.
+- [x] 8.2 Move non-zero `NativeFileBacking` reads onto a dedicated worker lane using the common pending completion/retirement contract.
+- [x] 8.3 Add repeatable Windows measurements for candidate private native-file transfer caps instead of selecting a cap by assumption.
+- [x] 8.4 Bound queued native-file reads and apply non-blocking fail-closed backpressure when the private worker lane is saturated.
+- [ ] 8.5 Select the production native-file transfer cap from Windows measurement results and verify the resulting throughput/latency trade-off.
+- [ ] 8.6 Re-run the 256 MiB contention scenario and add the final regression threshold only after the production cap is fixed.
