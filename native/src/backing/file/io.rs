@@ -1,9 +1,13 @@
 use std::{
+    cell::Cell,
     fs::File,
     os::windows::fs::FileExt,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 
@@ -57,15 +61,18 @@ pub(super) fn dispatch_read(
     })
 }
 
+thread_local! {
+    static IN_NATIVE_FILE_COMPLETION: Cell<bool> = const { Cell::new(false) };
+}
+
 fn dispatch_deferred_read(
-    executor: &BlockingExecutor,
+    executor: &NativeFileReadExecutor,
     completion: BackingCompletion<FileData>,
     read: impl FnOnce() -> Result<FileData, BackingError> + Send + 'static,
 ) -> BackingDispatch<FileData> {
     let pending = Arc::new(PendingFileRead::new(completion));
     let worker_pending = pending.clone();
-
-    let submit = executor.submit(move || {
+    let job = move || {
         // Retirement before admission to a worker should avoid the local file
         // operation entirely. If retirement races after this check, the read
         // may finish, but `complete` still observes the retired continuation
@@ -80,8 +87,17 @@ fn dispatch_deferred_read(
                 "native file backing read panicked",
             ))
         });
-        worker_pending.complete(result);
-    });
+        with_native_file_completion(|| worker_pending.complete(result));
+    };
+
+    let submit = if in_native_file_completion() {
+        let failed_pending = pending.clone();
+        executor.submit_continuation(job, move |error| {
+            failed_pending.complete(Err(executor_submit_error(error)));
+        })
+    } else {
+        executor.submit_new(job)
+    };
 
     if let Err(error) = submit {
         return BackingDispatch::fail(executor_submit_error(error));
@@ -90,8 +106,91 @@ fn dispatch_deferred_read(
     BackingDispatch::pending_with(PendingFileRead::retirement(&pending))
 }
 
-fn native_file_executor() -> Result<&'static BlockingExecutor, BackingError> {
-    static EXECUTOR: OnceLock<Result<BlockingExecutor, String>> = OnceLock::new();
+struct NativeFileReadExecutor {
+    io: Arc<BlockingExecutor>,
+    continuation_admission: BlockingExecutor,
+    waiting_continuations: Arc<AtomicUsize>,
+}
+
+impl NativeFileReadExecutor {
+    fn new(worker_count: usize, queue_capacity: usize) -> Result<Self, ExecutorStartError> {
+        Ok(Self {
+            io: Arc::new(BlockingExecutor::new_bounded(
+                worker_count,
+                queue_capacity,
+                "projfs-native-file-io",
+            )?),
+            // Continuation admission never performs file I/O. A single
+            // package-owned waiter is enough to transfer already-accepted
+            // hydration chunks back into the bounded I/O lane as capacity
+            // becomes available.
+            continuation_admission: BlockingExecutor::new(
+                1,
+                "projfs-native-file-admission",
+            )?,
+            waiting_continuations: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    fn submit_new(
+        &self,
+        operation: impl FnOnce() + Send + 'static,
+    ) -> Result<(), ExecutorSubmitError> {
+        // Once an accepted hydration is waiting for its next chunk, preserve
+        // progress for that command instead of allowing newly arriving reads
+        // to refill every freed queue slot. New ProjFS callbacks still fail
+        // closed without waiting.
+        if self.waiting_continuations.load(Ordering::Acquire) != 0 {
+            return Err(ExecutorSubmitError::QueueFull);
+        }
+        self.io.submit(operation)
+    }
+
+    fn submit_continuation(
+        &self,
+        operation: impl FnOnce() + Send + 'static,
+        on_failure: impl FnOnce(ExecutorSubmitError) + Send + 'static,
+    ) -> Result<(), ExecutorSubmitError> {
+        self.waiting_continuations.fetch_add(1, Ordering::AcqRel);
+        let io = self.io.clone();
+        let waiting = self.waiting_continuations.clone();
+        let submit = self.continuation_admission.submit(move || {
+            let result = io.submit_wait(operation);
+            waiting.fetch_sub(1, Ordering::AcqRel);
+            if let Err(error) = result {
+                on_failure(error);
+            }
+        });
+        if let Err(error) = submit {
+            self.waiting_continuations.fetch_sub(1, Ordering::AcqRel);
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+fn in_native_file_completion() -> bool {
+    IN_NATIVE_FILE_COMPLETION.with(Cell::get)
+}
+
+fn with_native_file_completion<T>(complete: impl FnOnce() -> T) -> T {
+    struct RestoreCompletionContext(bool);
+
+    impl Drop for RestoreCompletionContext {
+        fn drop(&mut self) {
+            IN_NATIVE_FILE_COMPLETION.with(|active| active.set(self.0));
+        }
+    }
+
+    IN_NATIVE_FILE_COMPLETION.with(|active| {
+        let previous = active.replace(true);
+        let _restore = RestoreCompletionContext(previous);
+        complete()
+    })
+}
+
+fn native_file_executor() -> Result<&'static NativeFileReadExecutor, BackingError> {
+    static EXECUTOR: OnceLock<Result<NativeFileReadExecutor, String>> = OnceLock::new();
     let worker_count = {
         #[cfg(debug_assertions)]
         if let Some(value) = debug_worker_count_override(std::env::var_os(TEST_WORKER_COUNT_ENV)) {
@@ -106,12 +205,8 @@ fn native_file_executor() -> Result<&'static BlockingExecutor, BackingError> {
     };
     EXECUTOR
         .get_or_init(|| {
-            BlockingExecutor::new_bounded(
-                worker_count,
-                native_file_queue_capacity(worker_count),
-                "projfs-native-file-io",
-            )
-            .map_err(executor_start_error_message)
+            NativeFileReadExecutor::new(worker_count, native_file_queue_capacity(worker_count))
+                .map_err(executor_start_error_message)
         })
         .as_ref()
         .map_err(|message| BackingError::new(BackingErrorKind::Unavailable, message.clone()))

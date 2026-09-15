@@ -50,8 +50,11 @@ The package SHALL support both a native file-backed mode for projected content t
 - **AND** the provider command SHALL use the common pending backing-completion contract until that read settles
 - **AND** cancellation or shutdown SHALL retire the backing continuation so a late worker result cannot reacquire provider command or virtualization-context ownership
 - **AND** when retirement occurs before a queued native-file read starts, the worker SHALL discard that retired read without performing its local filesystem I/O
-- **AND** the native-file worker lane SHALL bound queued reads in addition to bounding active workers, and admission SHALL NOT block the originating ProjFS callback thread
-- **AND** when that private queue is saturated, the read SHALL fail closed rather than accumulating unbounded pending work
+- **AND** the native-file worker lane SHALL bound newly admitted queued reads in addition to bounding active workers, and new admission SHALL NOT block the originating ProjFS callback thread
+- **AND** when that private queue is saturated, a newly arriving read SHALL fail closed rather than accumulating unbounded pending work
+- **AND** a next-chunk continuation produced by an already-accepted native-file hydration SHALL NOT fail solely because the new-read queue is saturated
+- **AND** any wait for capacity needed by that accepted continuation SHALL occur only on a package-owned admission lane, never on the originating ProjFS callback thread
+- **AND** while an accepted continuation is waiting for capacity, newly arriving reads SHALL fail closed so they cannot indefinitely prevent that continuation from progressing
 
 #### Scenario: Callback-backed provider
 
