@@ -10,11 +10,13 @@ const projectRoot = resolve(testsDirectory, "../..");
 const execFileAsync = promisify(execFile);
 const measureFileBacking = process.argv.includes("--measure-file-backing");
 const measureCallbackDuplicates = process.argv.includes("--measure-callback-duplicates");
+const measureFileBackingCaps = process.argv.includes("--measure-file-backing-caps");
 const requireSymlinkPrivilege = process.argv.includes("--require-symlink-privilege");
 
 const selectedModes = [
   measureFileBacking,
   measureCallbackDuplicates,
+  measureFileBackingCaps,
   requireSymlinkPrivilege,
 ].filter(Boolean).length;
 if (selectedModes > 1) {
@@ -59,7 +61,9 @@ if (process.platform !== "win32") {
 
     const tests = measureFileBacking
       ? [join(testsDirectory, "file-backing-contention.measure.mjs")]
-      : measureCallbackDuplicates
+      : measureFileBackingCaps
+        ? [join(testsDirectory, "file-backing-cap-sweep.measure.mjs")]
+        : measureCallbackDuplicates
         ? [join(testsDirectory, "callback-duplicate-enumeration.measure.mjs")]
         : (await readdir(testsDirectory))
         .filter((name) => name.endsWith(".integration.test.mjs"))
