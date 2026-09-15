@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    executor::{BlockingExecutor, ExecutorStartError},
+    executor::{BlockingExecutor, ExecutorStartError, ExecutorSubmitError},
     namespace::{EntryKind, PlaceholderInfo},
 };
 
@@ -68,11 +68,8 @@ pub(super) fn dispatch_read(
         worker_pending.complete(result);
     });
 
-    if submit.is_err() {
-        return BackingDispatch::fail(BackingError::new(
-            BackingErrorKind::Unavailable,
-            "native file backing executor is unavailable",
-        ));
+    if let Err(error) = submit {
+        return BackingDispatch::fail(executor_submit_error(error));
     }
 
     BackingDispatch::pending_with(PendingFileRead::retirement(&pending))
@@ -94,11 +91,31 @@ fn native_file_executor() -> Result<&'static BlockingExecutor, BackingError> {
     };
     EXECUTOR
         .get_or_init(|| {
-            BlockingExecutor::new(worker_count, "projfs-native-file-io")
-                .map_err(executor_start_error_message)
+            BlockingExecutor::new_bounded(
+                worker_count,
+                native_file_queue_capacity(worker_count),
+                "projfs-native-file-io",
+            )
+            .map_err(executor_start_error_message)
         })
         .as_ref()
         .map_err(|message| BackingError::new(BackingErrorKind::Unavailable, message.clone()))
+}
+
+fn executor_submit_error(error: ExecutorSubmitError) -> BackingError {
+    let message = match error {
+        ExecutorSubmitError::QueueFull => "native file backing executor queue is full",
+        ExecutorSubmitError::Unavailable => "native file backing executor is unavailable",
+    };
+    BackingError::new(BackingErrorKind::Unavailable, message)
+}
+
+fn native_file_queue_capacity(worker_count: usize) -> usize {
+    // Keep at most one waiting read for each active worker. Together with the
+    // running worker set this bounds accepted native-file work to 2W without
+    // introducing a machine-independent magic queue size. This is a private
+    // admission limit, not a public concurrency guarantee.
+    worker_count
 }
 
 #[cfg(debug_assertions)]
@@ -342,6 +359,19 @@ mod tests {
             tx.send(result).expect("deliver pending file read result");
         });
         (Arc::new(PendingFileRead::new(completion)), rx)
+    }
+
+    #[test]
+    fn executor_queue_saturation_fails_closed_as_unavailable() {
+        let error = executor_submit_error(ExecutorSubmitError::QueueFull);
+        assert_eq!(error.kind(), BackingErrorKind::Unavailable);
+        assert_eq!(error.to_string(), "native file backing executor queue is full");
+    }
+
+    #[test]
+    fn native_file_queue_capacity_tracks_worker_count() {
+        assert_eq!(native_file_queue_capacity(1), 1);
+        assert_eq!(native_file_queue_capacity(8), 8);
     }
 
     #[test]

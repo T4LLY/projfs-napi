@@ -49,6 +49,8 @@ The package SHALL support both a native file-backed mode for projected content t
 - **THEN** the package SHALL defer that filesystem I/O from the originating ProjFS callback thread through a package-owned native-file worker lane
 - **AND** the provider command SHALL use the common pending backing-completion contract until that read settles
 - **AND** cancellation or shutdown SHALL retire the backing continuation so a late worker result cannot reacquire provider command or virtualization-context ownership
+- **AND** the native-file worker lane SHALL bound queued reads in addition to bounding active workers, and admission SHALL NOT block the originating ProjFS callback thread
+- **AND** when that private queue is saturated, the read SHALL fail closed rather than accumulating unbounded pending work
 
 #### Scenario: Callback-backed provider
 
