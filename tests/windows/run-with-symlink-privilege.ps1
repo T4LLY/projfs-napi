@@ -10,7 +10,8 @@ public static class ProjfsTestTokenPrivileges
     private const uint TokenAdjustPrivileges = 0x0020;
     private const uint TokenQuery = 0x0008;
     private const uint SePrivilegeEnabled = 0x00000002;
-    private const int ErrorNotAllAssigned = 1300;
+    private const int ErrorInsufficientBuffer = 122;
+    private const int TokenPrivilegesClass = 3;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Luid
@@ -33,15 +34,12 @@ public static class ProjfsTestTokenPrivileges
         internal LuidAndAttributes Privileges;
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
+    [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr handle);
-
-    [DllImport("kernel32.dll")]
-    private static extern void SetLastError(uint errorCode);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -59,6 +57,15 @@ public static class ProjfsTestTokenPrivileges
 
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(
+        IntPtr tokenHandle,
+        int tokenInformationClass,
+        IntPtr tokenInformation,
+        uint tokenInformationLength,
+        out uint returnLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AdjustTokenPrivileges(
         IntPtr tokenHandle,
         [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
@@ -66,6 +73,71 @@ public static class ProjfsTestTokenPrivileges
         uint bufferLength,
         IntPtr previousState,
         IntPtr returnLength);
+
+    private static bool SameLuid(Luid left, Luid right)
+    {
+        return left.LowPart == right.LowPart && left.HighPart == right.HighPart;
+    }
+
+    private static bool TryReadPrivilege(
+        IntPtr tokenHandle,
+        Luid target,
+        out uint attributes)
+    {
+        uint requiredLength;
+        GetTokenInformation(
+            tokenHandle,
+            TokenPrivilegesClass,
+            IntPtr.Zero,
+            0,
+            out requiredLength);
+
+        var sizeError = Marshal.GetLastWin32Error();
+        if (requiredLength == 0 || sizeError != ErrorInsufficientBuffer)
+        {
+            throw new Win32Exception(sizeError, "GetTokenInformation size query failed");
+        }
+
+        var buffer = Marshal.AllocHGlobal(checked((int)requiredLength));
+        try
+        {
+            if (!GetTokenInformation(
+                tokenHandle,
+                TokenPrivilegesClass,
+                buffer,
+                requiredLength,
+                out requiredLength))
+            {
+                throw new Win32Exception(
+                    Marshal.GetLastWin32Error(),
+                    "GetTokenInformation(TokenPrivileges) failed");
+            }
+
+            var privilegeCount = unchecked((uint)Marshal.ReadInt32(buffer));
+            var entryOffset = sizeof(uint);
+            var entrySize = Marshal.SizeOf(typeof(LuidAndAttributes));
+
+            for (uint index = 0; index < privilegeCount; index++)
+            {
+                var entryPointer = IntPtr.Add(buffer, checked(entryOffset + ((int)index * entrySize)));
+                var entry = (LuidAndAttributes)Marshal.PtrToStructure(
+                    entryPointer,
+                    typeof(LuidAndAttributes));
+                if (SameLuid(entry.Luid, target))
+                {
+                    attributes = entry.Attributes;
+                    return true;
+                }
+            }
+
+            attributes = 0;
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
 
     public static void Enable(string privilegeName)
     {
@@ -88,42 +160,61 @@ public static class ProjfsTestTokenPrivileges
                     "LookupPrivilegeValue failed for " + privilegeName);
             }
 
-            var privileges = new TokenPrivileges
+            uint beforeAttributes;
+            var presentBefore = TryReadPrivilege(tokenHandle, luid, out beforeAttributes);
+            Console.WriteLine(
+                "SYMLINK_PRIVILEGE before present={0} enabled={1} attributes=0x{2:X8} luid={3:X8}:{4:X8}",
+                presentBefore,
+                presentBefore && (beforeAttributes & SePrivilegeEnabled) != 0,
+                beforeAttributes,
+                unchecked((uint)luid.HighPart),
+                luid.LowPart);
+
+            if (!presentBefore)
             {
-                PrivilegeCount = 1,
-                Privileges = new LuidAndAttributes
+                throw new InvalidOperationException(
+                    "The current process token does not contain " + privilegeName);
+            }
+
+            if ((beforeAttributes & SePrivilegeEnabled) == 0)
+            {
+                var privileges = new TokenPrivileges
                 {
-                    Luid = luid,
-                    Attributes = SePrivilegeEnabled,
-                },
-            };
+                    PrivilegeCount = 1,
+                    Privileges = new LuidAndAttributes
+                    {
+                        Luid = luid,
+                        Attributes = SePrivilegeEnabled,
+                    },
+                };
 
-            SetLastError(0);
-            if (!AdjustTokenPrivileges(
-                tokenHandle,
-                false,
-                ref privileges,
-                0,
-                IntPtr.Zero,
-                IntPtr.Zero))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "AdjustTokenPrivileges failed for " + privilegeName);
+                if (!AdjustTokenPrivileges(
+                    tokenHandle,
+                    false,
+                    ref privileges,
+                    0,
+                    IntPtr.Zero,
+                    IntPtr.Zero))
+                {
+                    throw new Win32Exception(
+                        Marshal.GetLastWin32Error(),
+                        "AdjustTokenPrivileges failed for " + privilegeName);
+                }
             }
 
-            var error = Marshal.GetLastWin32Error();
-            if (error == ErrorNotAllAssigned)
+            uint afterAttributes;
+            var presentAfter = TryReadPrivilege(tokenHandle, luid, out afterAttributes);
+            var enabledAfter = presentAfter && (afterAttributes & SePrivilegeEnabled) != 0;
+            Console.WriteLine(
+                "SYMLINK_PRIVILEGE after present={0} enabled={1} attributes=0x{2:X8}",
+                presentAfter,
+                enabledAfter,
+                afterAttributes);
+
+            if (!enabledAfter)
             {
-                throw new Win32Exception(
-                    error,
-                    "The current token does not contain " + privilegeName);
-            }
-            if (error != 0)
-            {
-                throw new Win32Exception(
-                    error,
-                    "AdjustTokenPrivileges returned an unexpected error for " + privilegeName);
+                throw new InvalidOperationException(
+                    "AdjustTokenPrivileges returned but " + privilegeName + " is still disabled");
             }
         }
         finally
