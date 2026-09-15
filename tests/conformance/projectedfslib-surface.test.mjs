@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const inventoryUrl = new URL(
   "../../conformance/projectedfslib-windows-sys-0.61.2.json",
@@ -12,38 +16,7 @@ const tsconfigUrl = new URL("../../tsconfig.json", import.meta.url);
 const nativeLibUrl = new URL("../../native/src/lib.rs", import.meta.url);
 const nativeLoaderUrl = new URL("../../src/native.ts", import.meta.url);
 
-const expectedFunctions = [
-  "PrjAllocateAlignedBuffer",
-  "PrjClearNegativePathCache",
-  "PrjCompleteCommand",
-  "PrjDeleteFile",
-  "PrjDoesNameContainWildCards",
-  "PrjFileNameCompare",
-  "PrjFileNameMatch",
-  "PrjFillDirEntryBuffer",
-  "PrjFillDirEntryBuffer2",
-  "PrjFreeAlignedBuffer",
-  "PrjGetOnDiskFileState",
-  "PrjGetVirtualizationInstanceInfo",
-  "PrjMarkDirectoryAsPlaceholder",
-  "PrjStartVirtualizing",
-  "PrjStopVirtualizing",
-  "PrjUpdateFileIfNeeded",
-  "PrjWriteFileData",
-  "PrjWritePlaceholderInfo",
-  "PrjWritePlaceholderInfo2",
-];
-
-const expectedCallbacks = [
-  "PRJ_START_DIRECTORY_ENUMERATION_CB",
-  "PRJ_END_DIRECTORY_ENUMERATION_CB",
-  "PRJ_GET_DIRECTORY_ENUMERATION_CB",
-  "PRJ_GET_PLACEHOLDER_INFO_CB",
-  "PRJ_GET_FILE_DATA_CB",
-  "PRJ_QUERY_FILE_NAME_CB",
-  "PRJ_NOTIFICATION_CB",
-  "PRJ_CANCEL_COMMAND_CB",
-];
+const execFileAsync = promisify(execFile);
 
 const requiredVerificationScripts = [
   "typecheck",
@@ -54,6 +27,96 @@ const requiredVerificationScripts = [
 
 async function loadInventory() {
   return JSON.parse(await readFile(inventoryUrl, "utf8"));
+}
+
+function sortedUniqueNames(entries, label) {
+  const names = entries.map(({ name }) => name);
+  assert.equal(
+    new Set(names).size,
+    names.length,
+    `${label} inventory names must be unique`,
+  );
+  return [...names].sort();
+}
+
+function extractProjectedFileSystemSurface(source) {
+  const functions = [
+    ...source.matchAll(/\bfn\s+(Prj[A-Za-z0-9_]+)\s*\(/g),
+  ].map((match) => match[1]);
+  const callbacks = [
+    ...source.matchAll(/\bpub\s+type\s+(PRJ_[A-Z0-9_]+_CB)\s*=/g),
+  ].map((match) => match[1]);
+
+  return {
+    functions: [...new Set(functions)].sort(),
+    callbacks: [...new Set(callbacks)].sort(),
+  };
+}
+
+async function loadResolvedBindingSurface(inventory) {
+  const manifestPath = fileURLToPath(cargoUrl);
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync(
+      "cargo",
+      [
+        "metadata",
+        "--format-version",
+        "1",
+        "--locked",
+        "--manifest-path",
+        manifestPath,
+      ],
+      {
+        encoding: "utf8",
+        maxBuffer: 8 * 1024 * 1024,
+        env: { ...process.env, CARGO_TERM_COLOR: "never" },
+      },
+    ));
+  } catch (error) {
+    throw new Error(
+      "failed to resolve the pinned windows-sys source with cargo metadata",
+      { cause: error },
+    );
+  }
+
+  const metadata = JSON.parse(stdout);
+  const matches = metadata.packages.filter(
+    (pkg) =>
+      pkg.name === inventory.binding.crate &&
+      pkg.version === inventory.binding.version,
+  );
+  assert.equal(
+    matches.length,
+    1,
+    `cargo metadata must resolve exactly one ${inventory.binding.crate} ${inventory.binding.version}`,
+  );
+
+  const modulePath = inventory.source.modulePath;
+  assert.equal(
+    typeof modulePath,
+    "string",
+    "inventory source.modulePath must identify the generated binding module",
+  );
+  assert.notEqual(modulePath.trim(), "", "inventory source.modulePath must not be empty");
+
+  const sourcePath = resolve(dirname(matches[0].manifest_path), modulePath);
+  const source = await readFile(sourcePath, "utf8");
+  assert.match(
+    source,
+    /\bpub\s+struct\s+PRJ_CALLBACKS\b/,
+    `${sourcePath} is not the expected ProjectedFileSystem binding module`,
+  );
+  assert.match(
+    source,
+    /\bpub\s+struct\s+PRJ_PLACEHOLDER_INFO\b/,
+    `${sourcePath} is not the expected ProjectedFileSystem binding module`,
+  );
+
+  const surface = extractProjectedFileSystemSurface(source);
+  assert.ok(surface.functions.length > 0, "binding source must expose ProjectedFSLib functions");
+  assert.ok(surface.callbacks.length > 0, "binding source must expose provider callback types");
+  return { ...surface, sourcePath };
 }
 
 function assertExplicitCoverage(entries, label) {
@@ -82,17 +145,19 @@ test("inventory is pinned to the Cargo windows-sys baseline", async () => {
   );
 });
 
-test("inventory lists the complete callable ProjectedFileSystem surface", async () => {
+test("inventory matches the callable surface derived from the pinned binding source", async () => {
   const inventory = await loadInventory();
-  assert.equal(inventory.source.functionCount, expectedFunctions.length);
-  assert.equal(inventory.source.callbackCount, expectedCallbacks.length);
+  const binding = await loadResolvedBindingSurface(inventory);
+
   assert.deepEqual(
-    inventory.functions.map(({ name }) => name),
-    expectedFunctions,
+    sortedUniqueNames(inventory.functions, "function"),
+    binding.functions,
+    `function inventory must exactly match ${binding.sourcePath}`,
   );
   assert.deepEqual(
-    inventory.callbacks.map(({ name }) => name),
-    expectedCallbacks,
+    sortedUniqueNames(inventory.callbacks, "callback"),
+    binding.callbacks,
+    `callback inventory must exactly match ${binding.sourcePath}`,
   );
 });
 

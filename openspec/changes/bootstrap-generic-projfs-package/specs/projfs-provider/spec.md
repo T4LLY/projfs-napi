@@ -26,11 +26,13 @@ The package SHALL represent the complete provider-facing ProjectedFSLib capabili
 
 - **WHEN** the package's ProjFS conformance suite is run against the pinned Windows SDK
 - **THEN** every provider-facing ProjectedFSLib capability in that SDK SHALL have a tested package mapping and SHALL NOT be silently omitted
+- **AND** the callable-function and provider-callback inventory SHALL be checked against the declarations derived from the resolved pinned binding source rather than against a second hand-written symbol list
 
 #### Scenario: SDK surface changes
 
 - **WHEN** the pinned Windows SDK is upgraded and its provider-facing ProjectedFSLib surface changes
 - **THEN** the package SHALL require its conformance mapping to be updated before the new SDK baseline is considered supported
+- **AND** verification SHALL fail when the resolved binding exposes a callable function or provider callback that is absent from the reviewed inventory
 
 ### Requirement: Pluggable backing behavior
 
