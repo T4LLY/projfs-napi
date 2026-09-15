@@ -502,6 +502,12 @@ The trace intentionally records stage transitions rather than arbitrary log mess
 
 The Windows integration suite enables diagnostics only to enrich assertion failures. A failed real-Windows test therefore reports the observed callback stages while retaining the original functional assertion; diagnostics never make a failing test pass or replace the underlying ProjectedFSLib verification.
 
+### 35. Final repository-boundary verification
+
+Task 7.5 is verified by an executable conformance audit over package manifests, production TypeScript/Rust source, the Rust core dependency direction, and the public examples. The audit rejects direct demand-runtime dependencies and the known demand-runtime domain types named by this change, rejects N-API dependencies from provider/core modules, and rejects examples that bypass the public TypeScript entry point for the private native bridge.
+
+This is a narrow architecture-policy source audit rather than a substitute for behavioral tests. It checks dependency and domain-boundary declarations that cannot be demonstrated by runtime behavior; lifecycle, filesystem semantics, native invariants, and public API correctness remain owned by typecheck, Rust unit tests, and the real-Windows integration suite. Generic implementation vocabulary such as mutex poison recovery or temporary example workspaces is not treated as demand-runtime coupling.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
