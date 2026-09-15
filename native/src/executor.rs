@@ -106,6 +106,25 @@ impl BlockingExecutor {
             }),
         }
     }
+
+    /// Submit work while allowing this caller to wait for bounded queue
+    /// capacity. This must only be used from package-owned worker threads; a
+    /// ProjFS callback must use [`Self::submit`] so callback dispatch never
+    /// waits for executor capacity.
+    pub(crate) fn submit_wait(
+        &self,
+        operation: impl FnOnce() + Send + 'static,
+    ) -> Result<(), ExecutorSubmitError> {
+        let job = Box::new(operation);
+        match &self.sender {
+            ExecutorSender::Unbounded(sender) => sender
+                .send(job)
+                .map_err(|_| ExecutorSubmitError::Unavailable),
+            ExecutorSender::Bounded(sender) => sender
+                .send(job)
+                .map_err(|_| ExecutorSubmitError::Unavailable),
+        }
+    }
 }
 
 fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<ExecutorJob>>>) {
@@ -230,6 +249,52 @@ mod tests {
         queued_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("queued job completed");
+    }
+
+    #[test]
+    fn bounded_executor_waiting_submit_uses_capacity_after_worker_progress() {
+        let executor = Arc::new(
+            BlockingExecutor::new_bounded(1, 1, "projfs-test-worker").expect("executor"),
+        );
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        executor
+            .submit(move || {
+                entered_tx.send(()).expect("announce active job");
+                release_rx.recv().expect("release active job");
+            })
+            .expect("submit active job");
+        entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("active job started");
+
+        let (queued_tx, queued_rx) = mpsc::channel();
+        executor
+            .submit(move || queued_tx.send(()).expect("announce queued job"))
+            .expect("fill queue");
+
+        let waiting = executor.clone();
+        let (submitted_tx, submitted_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = waiting.submit_wait(move || done_tx.send(()).expect("waiting job done"));
+            submitted_tx.send(result).expect("announce waiting submit");
+        });
+
+        assert!(submitted_rx.recv_timeout(Duration::from_millis(20)).is_err());
+        release_tx.send(()).expect("release active job");
+        queued_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("queued job completed");
+        assert_eq!(
+            submitted_rx
+                .recv_timeout(Duration::from_secs(1))
+                .expect("waiting submit completed"),
+            Ok(())
+        );
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("waiting job completed");
     }
 
     #[test]

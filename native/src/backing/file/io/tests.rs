@@ -97,11 +97,11 @@ fn completion_that_wins_before_retirement_is_delivered_once() {
 
 #[test]
 fn retired_queued_read_is_discarded_before_local_io_starts() {
-    let executor = BlockingExecutor::new_bounded(1, 2, "projfs-test-native-file")
-        .expect("executor");
+    let executor = NativeFileReadExecutor::new(1, 2).expect("executor");
     let (worker_entered_tx, worker_entered_rx) = mpsc::channel();
     let (release_worker_tx, release_worker_rx) = mpsc::channel();
     executor
+        .io
         .submit(move || {
             worker_entered_tx.send(()).expect("announce active worker");
             release_worker_rx.recv().expect("release active worker");
@@ -124,6 +124,7 @@ fn retired_queued_read_is_discarded_before_local_io_starts() {
 
     let (sentinel_tx, sentinel_rx) = mpsc::channel();
     executor
+        .io
         .submit(move || sentinel_tx.send(()).expect("announce sentinel"))
         .expect("queue sentinel behind read");
 
@@ -139,8 +140,7 @@ fn retired_queued_read_is_discarded_before_local_io_starts() {
 
 #[test]
 fn retirement_during_running_read_discards_late_result() {
-    let executor = BlockingExecutor::new_bounded(1, 1, "projfs-test-native-file")
-        .expect("executor");
+    let executor = NativeFileReadExecutor::new(1, 1).expect("executor");
     let (read_entered_tx, read_entered_rx) = mpsc::channel();
     let (release_read_tx, release_read_rx) = mpsc::channel();
     let (completion, result) = deferred_completion();
@@ -161,6 +161,7 @@ fn retirement_during_running_read_discards_late_result() {
 
     let (sentinel_tx, sentinel_rx) = mpsc::channel();
     executor
+        .io
         .submit(move || sentinel_tx.send(()).expect("announce sentinel"))
         .expect("queue sentinel after read");
     sentinel_rx
@@ -171,11 +172,11 @@ fn retirement_during_running_read_discards_late_result() {
 
 #[test]
 fn saturated_read_queue_fails_dispatch_without_completion() {
-    let executor = BlockingExecutor::new_bounded(1, 1, "projfs-test-native-file")
-        .expect("executor");
+    let executor = NativeFileReadExecutor::new(1, 1).expect("executor");
     let (worker_entered_tx, worker_entered_rx) = mpsc::channel();
     let (release_worker_tx, release_worker_rx) = mpsc::channel();
     executor
+        .io
         .submit(move || {
             worker_entered_tx.send(()).expect("announce active worker");
             release_worker_rx.recv().expect("release active worker");
@@ -184,7 +185,7 @@ fn saturated_read_queue_fails_dispatch_without_completion() {
     worker_entered_rx
         .recv_timeout(Duration::from_secs(1))
         .expect("worker occupied");
-    executor.submit(|| {}).expect("fill waiting queue");
+    executor.io.submit(|| {}).expect("fill waiting queue");
 
     let (completion, result) = deferred_completion();
     let dispatch = dispatch_deferred_read(&executor, completion, || {
@@ -201,9 +202,80 @@ fn saturated_read_queue_fails_dispatch_without_completion() {
 }
 
 #[test]
+fn accepted_read_continuation_waits_for_capacity_without_failing_mid_hydration() {
+    let executor = Arc::new(NativeFileReadExecutor::new(1, 1).expect("executor"));
+    let (first_entered_tx, first_entered_rx) = mpsc::channel();
+    let (release_first_tx, release_first_rx) = mpsc::channel();
+    let (events_tx, events_rx) = mpsc::channel();
+
+    let continuation_executor = executor.clone();
+    let continuation_events = events_tx.clone();
+    let first_completion = BackingCompletion::new(move |result| {
+        result.expect("first read succeeds");
+        continuation_events
+            .send("first-complete")
+            .expect("announce first completion");
+
+        let done_events = continuation_events.clone();
+        let continuation = BackingCompletion::new(move |result| {
+            result.expect("continuation read succeeds");
+            done_events
+                .send("continuation-complete")
+                .expect("announce continuation completion");
+        });
+        let dispatch = dispatch_deferred_read(&continuation_executor, continuation, || {
+            Ok(FileData::new(vec![2]))
+        });
+        assert!(matches!(dispatch, BackingDispatch::Pending(Some(_))));
+    });
+
+    let first = dispatch_deferred_read(&executor, first_completion, move || {
+        first_entered_tx.send(()).expect("announce first read");
+        release_first_rx.recv().expect("release first read");
+        Ok(FileData::new(vec![1]))
+    });
+    assert!(matches!(first, BackingDispatch::Pending(Some(_))));
+    first_entered_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("first read started");
+
+    let probe_events = events_tx.clone();
+    let probe_completion = BackingCompletion::new(move |result| {
+        result.expect("queued probe succeeds");
+        probe_events
+            .send("probe-complete")
+            .expect("announce probe completion");
+    });
+    let probe = dispatch_deferred_read(&executor, probe_completion, || {
+        Ok(FileData::new(vec![9]))
+    });
+    assert!(matches!(probe, BackingDispatch::Pending(Some(_))));
+
+    release_first_tx.send(()).expect("release first read");
+
+    assert_eq!(
+        events_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("first completion"),
+        "first-complete"
+    );
+    assert_eq!(
+        events_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("probe completion"),
+        "probe-complete"
+    );
+    assert_eq!(
+        events_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("continuation completion"),
+        "continuation-complete"
+    );
+}
+
+#[test]
 fn panicking_read_completes_as_unavailable_and_lane_remains_usable() {
-    let executor = BlockingExecutor::new_bounded(1, 1, "projfs-test-native-file")
-        .expect("executor");
+    let executor = NativeFileReadExecutor::new(1, 1).expect("executor");
     let (completion, result) = deferred_completion();
     let dispatch = dispatch_deferred_read(&executor, completion, || {
         panic!("intentional native file read panic")
