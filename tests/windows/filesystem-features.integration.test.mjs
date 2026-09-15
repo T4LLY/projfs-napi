@@ -25,6 +25,44 @@ import {
 const execFileAsync = promisify(execFile);
 const E_ACCESSDENIED = -2147024891;
 
+const PLACEHOLDER_DIAGNOSTIC_STAGES = new Set([
+  "nativeCallbackEntered",
+  "providerRuntimeEntered",
+  "nativeCallbackReturned",
+]);
+
+function diagnosticOptions(events) {
+  return {
+    handler(event) {
+      events.push(event);
+    },
+  };
+}
+
+async function reportPlaceholderFailure(t, events, relativePath, error) {
+  // Diagnostic delivery crosses the native ThreadsafeFunction boundary. Give the
+  // final NativeCallbackReturned event one event-loop turn to arrive before
+  // printing the trace; this helper must not alter the provider result itself.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const trace = events
+    .filter((event) =>
+      event.operation === "getPlaceholderInfo"
+      && PLACEHOLDER_DIAGNOSTIC_STAGES.has(event.stage)
+      && relativeEquals(event.path, relativePath))
+    .slice()
+    .sort((left, right) => left.sequence < right.sequence ? -1 : left.sequence > right.sequence ? 1 : 0)
+    .map((event) => JSON.stringify(event, (_, value) =>
+      typeof value === "bigint" ? value.toString() : value))
+    .join("\n");
+
+  t.diagnostic(
+    `getPlaceholderInfo diagnostics for ${relativePath}:`
+      + `${trace ? `\n${trace}` : " <none>"}`
+      + `\noriginal error: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+  );
+}
+
 async function runPowerShell(script, extraEnv = {}) {
   const { stdout } = await execFileAsync(
     "powershell.exe",
@@ -82,9 +120,10 @@ async function alternateStreams(path) {
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
-test("projected symlink preserves its target through enumeration and placeholder creation", async () => {
+test("projected symlink preserves its target through enumeration and placeholder creation", async (t) => {
   const current = await fixture();
   let provider;
+  const diagnostics = [];
   const targetContent = Buffer.from("symlink target content\n");
   const targetSource = join(current.backing, "symlink-target.bin");
 
@@ -103,6 +142,7 @@ test("projected symlink preserves its target through enumeration and placeholder
         },
         { path: "link.txt", entry: linkEntry },
       ]),
+      diagnostics: diagnosticOptions(diagnostics),
     });
 
     const names = await readdir(current.root);
@@ -110,9 +150,14 @@ test("projected symlink preserves its target through enumeration and placeholder
     assert.ok(names.includes("target.txt"));
 
     const linkPath = join(current.root, "link.txt");
-    assert.equal((await lstat(linkPath)).isSymbolicLink(), true);
-    assert.equal(relativeEquals(await readlink(linkPath), "target.txt"), true);
-    assert.deepEqual(await readFile(linkPath), targetContent);
+    try {
+      assert.equal((await lstat(linkPath)).isSymbolicLink(), true);
+      assert.equal(relativeEquals(await readlink(linkPath), "target.txt"), true);
+      assert.deepEqual(await readFile(linkPath), targetContent);
+    } catch (error) {
+      await reportPlaceholderFailure(t, diagnostics, "link.txt", error);
+      throw error;
+    }
   } finally {
     await provider?.close();
     await current.cleanup();
@@ -153,9 +198,10 @@ test("projected placeholder exposes extended attributes to Windows", async () =>
   }
 });
 
-test("projected placeholder applies the supplied self-relative security descriptor", async () => {
+test("projected placeholder applies the supplied self-relative security descriptor", async (t) => {
   const current = await fixture();
   let provider;
+  const diagnostics = [];
   const sourcePath = join(current.backing, "security.bin");
 
   try {
@@ -166,20 +212,27 @@ test("projected placeholder applies the supplied self-relative security descript
     provider = await createProvider({
       root: current.root,
       backing: new FileBackingStore([{ path: "security.txt", entry, sourcePath }]),
+      diagnostics: diagnosticOptions(diagnostics),
     });
 
     const path = join(current.root, "security.txt");
-    await stat(path);
-    await assertEveryoneHasFullControl(path);
+    try {
+      await stat(path);
+      await assertEveryoneHasFullControl(path);
+    } catch (error) {
+      await reportPlaceholderFailure(t, diagnostics, "security.txt", error);
+      throw error;
+    }
   } finally {
     await provider?.close();
     await current.cleanup();
   }
 });
 
-test("projected placeholder exposes alternate data stream metadata", async () => {
+test("projected placeholder exposes alternate data stream metadata", async (t) => {
   const current = await fixture();
   let provider;
+  const diagnostics = [];
   const sourcePath = join(current.backing, "streams.bin");
 
   try {
@@ -193,15 +246,21 @@ test("projected placeholder exposes alternate data stream metadata", async () =>
     provider = await createProvider({
       root: current.root,
       backing: new FileBackingStore([{ path: "streams.txt", entry, sourcePath }]),
+      diagnostics: diagnosticOptions(diagnostics),
     });
 
     const path = join(current.root, "streams.txt");
-    await stat(path);
-    const streams = await alternateStreams(path);
-    const metadata = streams.find((stream) => stream.Stream === "metadata");
-    const preview = streams.find((stream) => stream.Stream === "preview");
-    assert.equal(metadata?.Length, 7);
-    assert.equal(preview?.Length, 13);
+    try {
+      await stat(path);
+      const streams = await alternateStreams(path);
+      const metadata = streams.find((stream) => stream.Stream === "metadata");
+      const preview = streams.find((stream) => stream.Stream === "preview");
+      assert.equal(metadata?.Length, 7);
+      assert.equal(preview?.Length, 13);
+    } catch (error) {
+      await reportPlaceholderFailure(t, diagnostics, "streams.txt", error);
+      throw error;
+    }
   } finally {
     await provider?.close();
     await current.cleanup();
