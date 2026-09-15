@@ -120,7 +120,13 @@ async function alternateStreams(path) {
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
-test("projected symlink preserves its target through enumeration and placeholder creation", async (t) => {
+const symlinkPrivilegeState = process.env.PROJFS_WINDOWS_SYMLINK_PRIVILEGE ?? "unknown";
+
+test("projected symlink preserves its target through enumeration and placeholder creation", {
+  skip: symlinkPrivilegeState === "enabled"
+    ? false
+    : `requires enabled SeCreateSymbolicLinkPrivilege (state: ${symlinkPrivilegeState})`,
+}, async (t) => {
   const current = await fixture();
   let provider;
   const diagnostics = [];

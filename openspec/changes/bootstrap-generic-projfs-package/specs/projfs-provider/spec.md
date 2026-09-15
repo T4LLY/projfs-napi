@@ -190,6 +190,12 @@ The native provider core SHALL create placeholders from domain-neutral basic met
 - **WHEN** a provider supplies symbolic-link target information for a projected entry
 - **THEN** the Windows adapter SHALL create the placeholder with `PrjWritePlaceholderInfo2` and `PRJ_EXT_INFO_TYPE_SYMLINK` while retaining the entry's independent file-or-directory metadata
 
+#### Scenario: Windows verification lacks an enabled symbolic-link privilege
+
+- **WHEN** the Windows integration harness determines before the provider call that the calling process token does not have an enabled `SeCreateSymbolicLinkPrivilege`
+- **THEN** the ordinary Windows integration lane SHALL report the symbolic-link scenario as skipped because its host precondition is unmet rather than classify the resulting environment as a provider implementation failure
+- **AND** strict symbolic-link verification SHALL enable an existing `SeCreateSymbolicLinkPrivilege` before launching npm and Node, SHALL fail if that privilege cannot be enabled, and SHALL require the same symbolic-link scenario to pass without changing provider behavior
+
 #### Scenario: Placeholder carries extended attributes
 
 - **WHEN** a provider supplies one or more extended attributes
