@@ -137,6 +137,7 @@ impl PlaceholderInfoBuffer {
         file_basic_info: FileBasicInfo,
         version: &PlaceholderVersion,
         auxiliary: &PlaceholderAuxiliaryData,
+        serialized_destination_size_bytes: usize,
     ) -> Result<Self> {
         let ea = encode_extended_attributes(&auxiliary.extended_attributes);
         let streams = encode_alternate_data_streams(&auxiliary.alternate_data_streams);
@@ -144,7 +145,16 @@ impl PlaceholderInfoBuffer {
 
         let mut cursor = VARIABLE_DATA_OFFSET;
         let ea_offset = reserve_region(&mut cursor, 4, ea.len());
-        let security_offset = reserve_region(&mut cursor, 4, descriptor.map_or(0, <[u8]>::len));
+        // The tested Windows runtime serializes the NUL-terminated destination
+        // path immediately before placeholder data when handing security
+        // metadata to prjflt.sys. The descriptor's effective message address
+        // must be 4-byte aligned or the driver returns ERROR_NOACCESS.
+        let security_offset = reserve_region_with_prefix_alignment(
+            &mut cursor,
+            serialized_destination_size_bytes,
+            4,
+            descriptor.map_or(0, <[u8]>::len),
+        );
         let streams_offset = reserve_region(&mut cursor, 8, streams.len());
         let allocation_size = cursor.max(size_of::<PRJ_PLACEHOLDER_INFO>());
         let size = u32::try_from(allocation_size).map_err(|_| ProjectedFsError::AllocationFailed {
@@ -511,6 +521,28 @@ fn reserve_region(cursor: &mut usize, alignment: usize, size: usize) -> Option<u
         return None;
     }
     let offset = align_up(*cursor, alignment).expect("validated placeholder region alignment");
+    *cursor = offset
+        .checked_add(size)
+        .expect("validated placeholder region size");
+    Some(offset)
+}
+
+fn reserve_region_with_prefix_alignment(
+    cursor: &mut usize,
+    prefix_size: usize,
+    alignment: usize,
+    size: usize,
+) -> Option<usize> {
+    if size == 0 {
+        return None;
+    }
+    let combined = prefix_size
+        .checked_add(*cursor)
+        .expect("validated placeholder prefix size");
+    let aligned = align_up(combined, alignment).expect("validated placeholder region alignment");
+    let offset = aligned
+        .checked_sub(prefix_size)
+        .expect("aligned placeholder offset cannot precede the buffer");
     *cursor = offset
         .checked_add(size)
         .expect("validated placeholder region size");

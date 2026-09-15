@@ -204,11 +204,15 @@ test("projected placeholder exposes extended attributes to Windows", async () =>
   }
 });
 
-test("projected placeholder applies the supplied self-relative security descriptor", async (t) => {
+test("projected placeholder applies security descriptors across destination-path alignment", async (t) => {
   const current = await fixture();
   let provider;
   const diagnostics = [];
   const sourcePath = join(current.backing, "security.bin");
+  const relativePaths = [
+    "security-even-path.txt",
+    "security-odd-path.txt",
+  ];
 
   try {
     await writeFile(sourcePath, Buffer.alloc(0));
@@ -217,17 +221,21 @@ test("projected placeholder applies the supplied self-relative security descript
 
     provider = await createProvider({
       root: current.root,
-      backing: new FileBackingStore([{ path: "security.txt", entry, sourcePath }]),
+      backing: new FileBackingStore(relativePaths.map((path) => ({ path, entry, sourcePath }))),
       diagnostics: diagnosticOptions(diagnostics),
     });
 
-    const path = join(current.root, "security.txt");
-    try {
-      await stat(path);
-      await assertEveryoneHasFullControl(path);
-    } catch (error) {
-      await reportPlaceholderFailure(t, diagnostics, "security.txt", error);
-      throw error;
+    for (const relativePath of relativePaths) {
+      const path = join(current.root, relativePath);
+      try {
+        await stat(path);
+        await assertEveryoneHasFullControl(path);
+        assert.deepEqual(await provider.updateCachedItem(relativePath, entry), { applied: true });
+        await assertEveryoneHasFullControl(path);
+      } catch (error) {
+        await reportPlaceholderFailure(t, diagnostics, relativePath, error);
+        throw error;
+      }
     }
   } finally {
     await provider?.close();

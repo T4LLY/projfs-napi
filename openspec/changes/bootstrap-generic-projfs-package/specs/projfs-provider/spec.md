@@ -205,6 +205,8 @@ The native provider core SHALL create placeholders from domain-neutral basic met
 
 - **WHEN** a provider supplies a serialized self-relative security descriptor
 - **THEN** the Windows adapter SHALL validate its in-buffer relative references and set `SecurityBufferSize` and `OffsetToSecurityDescriptor` to the owned descriptor bytes
+- **AND** the adapter SHALL account for the serialized NUL-terminated UTF-16 destination path when placing those bytes so `(destination-byte-size + OffsetToSecurityDescriptor) mod 4 = 0`
+- **AND** this combined-message alignment SHALL apply to both placeholder creation and cached-placeholder update
 
 #### Scenario: Placeholder carries alternate data stream metadata
 
