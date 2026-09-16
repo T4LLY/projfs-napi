@@ -1,4 +1,31 @@
+use std::mem::size_of;
+
+use windows_sys::Win32::Storage::ProjectedFileSystem::PRJ_PLACEHOLDER_INFO;
+
 use super::*;
+use crate::windows::{FileBasicInfo, PlaceholderVersion};
+use super::{
+    buffer::VARIABLE_DATA_OFFSET,
+    extended_attributes::{FILE_NEED_EA, encode_extended_attributes},
+    security::{
+        SECURITY_DESCRIPTOR_RELATIVE_SIZE, SECURITY_DESCRIPTOR_REVISION, SE_SELF_RELATIVE,
+        validate_security_descriptor,
+    },
+    streams::{FILE_STREAM_INFORMATION_HEADER_SIZE, encode_alternate_data_streams},
+};
+
+fn read_u16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
 
 #[test]
 fn empty_auxiliary_data_keeps_optional_sections_zeroed() {

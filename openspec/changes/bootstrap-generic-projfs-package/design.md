@@ -148,6 +148,12 @@ projfs/
 │       │
 │       ├── windows/
 │       │   ├── mod.rs
+│       │   ├── placeholder/
+│       │   │   ├── mod.rs
+│       │   │   ├── buffer.rs
+│       │   │   ├── security.rs
+│       │   │   ├── extended_attributes.rs
+│       │   │   └── streams.rs
 │       │   ├── projfs.rs
 │       │   ├── projfs/
 │       │   │   ├── callback_data.rs
@@ -475,7 +481,7 @@ Closing the notification gaps does not complete task 6. The pinned `PRJ_PLACEHOL
 
 `Entry` models the remaining `PRJ_PLACEHOLDER_INFO` variable data as package-domain values rather than exposing native record bytes. Extended attributes are `{ name, value, required }`, custom security is a serialized self-relative descriptor, and alternate data streams are `{ name, size, allocationSize }` with an unqualified public stream name. The TypeScript boundary performs cheap deterministic validation and copies byte-backed values; the N-API boundary repeats native-critical validation before those values enter provider core.
 
-`native/src/windows/placeholder.rs` owns all variable-layout encoding. This keeps the `native/src/windows/projfs/` adapter focused on ProjectedFSLib calls instead of accumulating FILE_FULL_EA_INFORMATION, security-descriptor, and FILE_STREAM_INFORMATION packing responsibilities. The buffer begins variable regions at `PRJ_PLACEHOLDER_INFO::VariableData`, uses structure-relative offsets, longword alignment for non-final EA records, and 8-byte alignment for non-final stream records. The fixed structure, variable bytes, and every pointer passed to ProjectedFSLib share one native owner whose lifetime encloses the call.
+`native/src/windows/placeholder/` owns all variable-layout encoding. `buffer.rs` owns the contiguous `PRJ_PLACEHOLDER_INFO` allocation and region placement, while `extended_attributes.rs`, `security.rs`, and `streams.rs` own their corresponding validation and codec rules. `mod.rs` retains only the package-domain auxiliary-data aggregate and shared validation error. This keeps the `native/src/windows/projfs/` adapter focused on ProjectedFSLib calls without concentrating unrelated variable-data codecs in one Windows file. The buffer begins variable regions at `PRJ_PLACEHOLDER_INFO::VariableData`, uses structure-relative offsets, longword alignment for non-final EA records, and 8-byte alignment for non-final stream records. The fixed structure, variable bytes, and every pointer passed to ProjectedFSLib share one native owner whose lifetime encloses the call.
 
 The same owned placeholder buffer is used by `PrjWritePlaceholderInfo`, `PrjWritePlaceholderInfo2`, and `PrjUpdateFileIfNeeded`. Symlink `PRJ_EXTENDED_INFO` remains independent because the pinned update API has no extended-information argument; variable placeholder data is not silently discarded during cached updates. The private native bridge version is 9.
 
