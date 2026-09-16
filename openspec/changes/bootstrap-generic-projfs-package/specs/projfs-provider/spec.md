@@ -55,6 +55,8 @@ The package SHALL support both a native file-backed mode for projected content t
 - **AND** a next-chunk continuation produced by an already-accepted native-file hydration SHALL NOT fail solely because the new-read queue is saturated
 - **AND** any wait for capacity needed by that accepted continuation SHALL occur only on a package-owned admission lane, never on the originating ProjFS callback thread
 - **AND** while an accepted continuation is waiting for capacity, newly arriving reads SHALL fail closed so they cannot indefinitely prevent that continuation from progressing
+- **AND** each native-file backing read SHALL be bounded by a private transfer cap so a single local read cannot monopolize the native-file worker for the full requested hydration range
+- **AND** that transfer cap SHALL remain an internal tuning parameter rather than a public callback-size or provider API guarantee
 
 #### Scenario: Callback-backed provider
 
