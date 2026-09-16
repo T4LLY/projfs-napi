@@ -88,9 +88,9 @@
 
     #[test]
     fn update_flags_are_opt_in() {
-        assert_eq!(UpdateFlags::default().0, PRJ_UPDATE_NONE);
+        assert_eq!(UpdateFlags::default().raw(), PRJ_UPDATE_NONE);
         assert_eq!(
-            UpdateFlags::new(true, true, true, true).0,
+            UpdateFlags::new(true, true, true, true).raw(),
             PRJ_UPDATE_ALLOW_DIRTY_METADATA
                 | PRJ_UPDATE_ALLOW_DIRTY_DATA
                 | PRJ_UPDATE_ALLOW_TOMBSTONE

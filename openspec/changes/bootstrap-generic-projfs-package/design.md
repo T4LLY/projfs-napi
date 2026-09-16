@@ -144,6 +144,14 @@ projfs/
 │       ├── windows/
 │       │   ├── mod.rs
 │       │   ├── projfs.rs
+│       │   ├── projfs/
+│       │   │   ├── callback_data.rs
+│       │   │   ├── callbacks.rs
+│       │   │   ├── context.rs
+│       │   │   ├── lifecycle.rs
+│       │   │   ├── notification.rs
+│       │   │   ├── types.rs
+│       │   │   └── wide.rs
 │       │   └── error.rs
 │       │
 │       └── napi/
@@ -223,7 +231,7 @@ The Windows binding version is pinned exactly because the package defines "full 
 
 `native/src/windows/error.rs` owns HRESULT interpretation and common Win32 error identities. It returns native Rust errors and never constructs `napi::Error`; conversion to public JavaScript errors belongs to the N-API adapter.
 
-`native/src/windows/projfs.rs` owns UTF-16 conversion and the first safe value wrappers around ProjectedFSLib. Provider-defined placeholder identifiers are represented as exact 128-byte values. They are never silently truncated from strings.
+`native/src/windows/projfs.rs` is the Windows-adapter façade. Its `projfs/` submodules separate UTF-16 conversion, safe value wrappers, context operations, lifecycle ownership, notification ABI values, callback data, and raw callback trampolines while keeping every raw ProjectedFSLib structure under `native/src/windows/`. Provider-defined placeholder identifiers are represented as exact 128-byte values. They are never silently truncated from strings.
 
 Phase 3 intentionally keeps `PRJ_CALLBACKS`, raw instance-context pointers, and the actual `PrjStartVirtualizing` call private inside the Windows adapter. The provider-lifecycle phase will add the callback bridge and lifetime ownership before any core module can start a virtualization instance. This prevents a temporary raw-FFI API from becoming an architectural dependency.
 
@@ -318,7 +326,7 @@ The hydration core does not define a backing-store trait and does not perform lo
 
 ### 16. Phase 9 on-disk state and cached-item mutation
 
-`native/src/namespace/state.rs` owns interpretation of cached-item state and the package's mutation policy. `native/src/windows/projfs.rs` remains the only layer that knows `PRJ_FILE_STATE`, `PRJ_UPDATE_TYPES`, `PRJ_UPDATE_FAILURE_CAUSES`, `PrjUpdateFileIfNeeded`, or `PrjDeleteFile`. Upper layers receive booleans and structured results rather than raw ProjectedFSLib flags.
+`native/src/namespace/state.rs` owns interpretation of cached-item state and the package's mutation policy. The `native/src/windows/projfs/` adapter remains the only layer that knows `PRJ_FILE_STATE`, `PRJ_UPDATE_TYPES`, `PRJ_UPDATE_FAILURE_CAUSES`, `PrjUpdateFileIfNeeded`, or `PrjDeleteFile`. Upper layers receive booleans and structured results rather than raw ProjectedFSLib flags.
 
 State inspection uses `PrjGetOnDiskFileState` and validates its result against the pinned SDK surface. Unknown bits fail closed. The SDK contract states that `FULL` and `TOMBSTONE` are exclusive states, so either one appearing with another state bit is treated as invalid native state rather than normalized. The state module does not issue state queries implicitly while holding provider/backing locks: Microsoft documents that `PrjGetOnDiskFileState` may itself cause provider callbacks and can therefore deadlock a provider that queries it from the wrong lock context.
 
@@ -330,7 +338,7 @@ Cached-item mutation is non-destructive by default. `UpdatePolicy::new()` maps t
 
 `native/src/notification/mapping.rs` owns domain-neutral notification kinds, event sets, mapping roots, and per-event mask updates. Mapping roots are relative to the virtualization root; the empty path is retained as the root mapping. Absolute roots and parent traversal are rejected rather than normalized. Before crossing the Windows boundary, mappings are stably ordered from shallower roots to deeper descendants, preserving caller order for equal-depth roots. This intentionally follows observed Windows behavior and Microsoft's own File System Operation Notifications sample. Microsoft Learn is internally inconsistent here: the `PRJ_NOTIFICATION_MAPPING` prose says overlapping mappings must be supplied in descending depth, while the official sample orders them as root, child, then grandchild; on the tested Windows runtime, the deepest-first form is rejected by `PrjStartVirtualizing` with `E_INVALIDARG`. This discrepancy is documented here so the implementation is not changed back to deepest-first solely from the prose without re-validating actual Windows behavior.
 
-`native/src/windows/projfs.rs` remains the only owner of `PRJ_NOTIFICATION`, `PRJ_NOTIFY_TYPES`, `PRJ_NOTIFICATION_MAPPING`, `PRJ_NOTIFICATION_PARAMETERS`, and the raw notification callback signature. `PrjStartVirtualizing` receives notification mappings only through its start-options structure, and `PRJ_NOTIFICATION_CB` is installed only when a notification registration exists. UTF-16 mapping roots remain alive for the complete native start call and are never stored as borrowed pointers in provider-core values.
+The `native/src/windows/projfs/` adapter remains the only owner of `PRJ_NOTIFICATION`, `PRJ_NOTIFY_TYPES`, `PRJ_NOTIFICATION_MAPPING`, `PRJ_NOTIFICATION_PARAMETERS`, and the raw notification callback signature. `PrjStartVirtualizing` receives notification mappings only through its start-options structure, and `PRJ_NOTIFICATION_CB` is installed only when a notification registration exists. UTF-16 mapping roots remain alive for the complete native start call and are never stored as borrowed pointers in provider-core values.
 
 `native/src/notification/event.rs` translates the callback into owned values: notification kind, command identifier, source path, optional destination path, file/directory identity, triggering-process metadata, and the deleted-on-close modification bit where ProjectedFSLib defines it. Empty strings are meaningful for rename operations that cross the virtualization-root boundary and therefore remain empty strings; only a null native pointer becomes `None`.
 
@@ -462,7 +470,7 @@ Closing the notification gaps does not complete task 6. The pinned `PRJ_PLACEHOL
 
 `Entry` models the remaining `PRJ_PLACEHOLDER_INFO` variable data as package-domain values rather than exposing native record bytes. Extended attributes are `{ name, value, required }`, custom security is a serialized self-relative descriptor, and alternate data streams are `{ name, size, allocationSize }` with an unqualified public stream name. The TypeScript boundary performs cheap deterministic validation and copies byte-backed values; the N-API boundary repeats native-critical validation before those values enter provider core.
 
-`native/src/windows/placeholder.rs` owns all variable-layout encoding. This keeps `native/src/windows/projfs.rs` focused on ProjectedFSLib calls instead of accumulating FILE_FULL_EA_INFORMATION, security-descriptor, and FILE_STREAM_INFORMATION packing responsibilities. The buffer begins variable regions at `PRJ_PLACEHOLDER_INFO::VariableData`, uses structure-relative offsets, longword alignment for non-final EA records, and 8-byte alignment for non-final stream records. The fixed structure, variable bytes, and every pointer passed to ProjectedFSLib share one native owner whose lifetime encloses the call.
+`native/src/windows/placeholder.rs` owns all variable-layout encoding. This keeps the `native/src/windows/projfs/` adapter focused on ProjectedFSLib calls instead of accumulating FILE_FULL_EA_INFORMATION, security-descriptor, and FILE_STREAM_INFORMATION packing responsibilities. The buffer begins variable regions at `PRJ_PLACEHOLDER_INFO::VariableData`, uses structure-relative offsets, longword alignment for non-final EA records, and 8-byte alignment for non-final stream records. The fixed structure, variable bytes, and every pointer passed to ProjectedFSLib share one native owner whose lifetime encloses the call.
 
 The same owned placeholder buffer is used by `PrjWritePlaceholderInfo`, `PrjWritePlaceholderInfo2`, and `PrjUpdateFileIfNeeded`. Symlink `PRJ_EXTENDED_INFO` remains independent because the pinned update API has no extended-information argument; variable placeholder data is not silently discarded during cached updates. The private native bridge version is 9.
 
