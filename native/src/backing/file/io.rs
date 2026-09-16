@@ -25,6 +25,8 @@ use super::NativeFileBackingBuildError;
 #[cfg(debug_assertions)]
 use std::ffi::OsString;
 
+const NATIVE_FILE_READ_MAX_BYTES: u32 = 4 * 1024 * 1024;
+
 #[cfg(debug_assertions)]
 const TEST_READ_CAP_MIB_ENV: &str = "PROJFS_TEST_NATIVE_FILE_READ_MAX_MIB";
 #[cfg(debug_assertions)]
@@ -36,7 +38,7 @@ pub(super) fn max_file_read_length() -> u32 {
         return value;
     }
 
-    u32::MAX
+    NATIVE_FILE_READ_MAX_BYTES
 }
 
 pub(super) fn dispatch_read(

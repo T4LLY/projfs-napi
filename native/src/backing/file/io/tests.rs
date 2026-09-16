@@ -47,6 +47,11 @@ fn native_file_queue_capacity_tracks_worker_count() {
 }
 
 #[test]
+fn production_native_file_read_cap_matches_measured_choice() {
+    assert_eq!(NATIVE_FILE_READ_MAX_BYTES, 4 * 1024 * 1024);
+}
+
+#[test]
 fn debug_read_cap_override_accepts_positive_mib_values() {
     assert_eq!(
         debug_mib_override(Some(OsString::from("4"))),
