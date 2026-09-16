@@ -13,6 +13,10 @@ use crate::{
 
 use super::cancellation::CancellationToken;
 
+mod command;
+
+use command::{Claim, CommandRecord, NativeAccessFinish, PendingTransition};
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct RequestId(u64);
 
@@ -38,36 +42,6 @@ pub(crate) enum AsyncRegistrationError {
     UnknownCommand,
     AlreadyRegistered,
     Cancelled,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CommandPhase {
-    Invoked,
-    Registered,
-    Pending,
-    NativeAccess,
-    Completing,
-}
-
-#[derive(Debug)]
-struct CommandRecord {
-    phase: CommandPhase,
-    request_id: Option<RequestId>,
-    context: Option<VirtualizationContextRef>,
-    cancellation: CancellationToken,
-    backing_retirement: Option<BackingRetirement>,
-}
-
-impl CommandRecord {
-    fn invoked() -> Self {
-        Self {
-            phase: CommandPhase::Invoked,
-            request_id: None,
-            context: None,
-            cancellation: CancellationToken::default(),
-            backing_retirement: None,
-        }
-    }
 }
 
 #[derive(Default)]
@@ -107,34 +81,14 @@ impl CommandCoordinator {
         }
 
         let command_id = data.command_id();
-        let cancelled = state
-            .commands
-            .get(&command_id)
-            .ok_or(AsyncRegistrationError::UnknownCommand)?
-            .cancellation
-            .is_cancelled();
-        if cancelled {
-            return Err(AsyncRegistrationError::Cancelled);
-        }
-        if state
-            .commands
-            .get(&command_id)
-            .is_some_and(|record| record.phase != CommandPhase::Invoked)
-        {
-            return Err(AsyncRegistrationError::AlreadyRegistered);
-        }
-
         let request_id = RequestId(state.next_request_id);
-        state.next_request_id = state.next_request_id.wrapping_add(1).max(1);
-
-        let record = state
+        let cancellation = state
             .commands
             .get_mut(&command_id)
-            .expect("command existence checked above");
-        record.phase = CommandPhase::Registered;
-        record.request_id = Some(request_id);
-        record.context = Some(data.context());
-        let cancellation = record.cancellation.clone();
+            .ok_or(AsyncRegistrationError::UnknownCommand)?
+            .register(request_id, data.context())?;
+
+        state.next_request_id = state.next_request_id.wrapping_add(1).max(1);
         state.request_to_command.insert(request_id, command_id);
 
         Ok(AsyncCommand {
@@ -166,17 +120,14 @@ impl CommandCoordinator {
                 }
                 return;
             };
-            if shutting_down
-                || record.cancellation.is_cancelled()
-                || matches!(record.phase, CommandPhase::NativeAccess | CommandPhase::Completing)
-            {
+            if !record.can_replace_backing_retirement(shutting_down) {
                 drop(state);
                 if let Some(retirement) = retirement {
                     retirement.retire();
                 }
                 return;
             }
-            std::mem::replace(&mut record.backing_retirement, retirement.take())
+            record.replace_backing_retirement(retirement.take())
         };
 
         if let Some(previous) = previous {
@@ -235,12 +186,12 @@ impl CommandCoordinator {
                 .commands
                 .iter_mut()
                 .filter_map(|(&command_id, record)| {
-                    record.cancellation.cancel();
-                    if let Some(retirement) = record.backing_retirement.take() {
+                    if let Some(retirement) = record.cancel() {
                         retirements.push(retirement);
                     }
-                    (record.phase == CommandPhase::Pending)
-                        .then_some((command_id, record.request_id))
+                    record
+                        .is_pending()
+                        .then_some((command_id, record.request_id()))
                 })
                 .collect();
             for (command_id, request_id) in pending {
@@ -258,9 +209,11 @@ impl CommandCoordinator {
         }
 
         let mut state = self.lock();
-        while state.commands.values().any(|record| {
-            matches!(record.phase, CommandPhase::NativeAccess | CommandPhase::Completing)
-        }) {
+        while state
+            .commands
+            .values()
+            .any(CommandRecord::is_native_in_flight)
+        {
             state = self.wait(state);
         }
     }
@@ -271,10 +224,7 @@ impl CommandCoordinator {
             let retirements = state
                 .commands
                 .values_mut()
-                .filter_map(|record| {
-                    record.cancellation.cancel();
-                    record.backing_retirement.take()
-                })
+                .filter_map(CommandRecord::cancel)
                 .collect::<Vec<_>>();
             state.commands.clear();
             state.request_to_command.clear();
@@ -292,36 +242,22 @@ impl CommandCoordinator {
         let mut state = self.lock();
         loop {
             let command_id = *state.request_to_command.get(&request_id)?;
-            let record = state.commands.get(&command_id)?;
+            let shutting_down = state.shutting_down;
+            let claim = state
+                .commands
+                .get_mut(&command_id)?
+                .claim_native_access(request_id, shutting_down);
 
-            if record.cancellation.is_cancelled() || state.shutting_down {
-                return None;
-            }
-
-            match record.phase {
-                CommandPhase::Registered => {
-                    state = self.wait(state);
-                }
-                CommandPhase::Pending => {
-                    let record = state
-                        .commands
-                        .get_mut(&command_id)
-                        .expect("request index points to command");
-                    record.phase = CommandPhase::NativeAccess;
-                    // The backing completion that led here already removed its
-                    // adapter-side pending entry. Do not carry that stale
-                    // retirement handle into the next hydration stage.
-                    record.backing_retirement.take();
-                    let context = record.context.expect("async registration stores context");
+            match claim {
+                Claim::Wait => state = self.wait(state),
+                Claim::Acquired(context) => {
                     return Some(NativeAccessClaim {
                         request_id,
                         command_id,
                         context,
                     });
                 }
-                CommandPhase::NativeAccess | CommandPhase::Completing | CommandPhase::Invoked => {
-                    return None;
-                }
+                Claim::Unavailable => return None,
             }
         }
     }
@@ -329,58 +265,46 @@ impl CommandCoordinator {
     fn finish_native_access(&self, claim: NativeAccessClaim) -> bool {
         let mut state = self.lock();
         let shutting_down = state.shutting_down;
-        let Some(record) = state.commands.get_mut(&claim.command_id) else {
-            return false;
+        let outcome = match state.commands.get_mut(&claim.command_id) {
+            Some(record) => record.finish_native_access(claim.request_id, shutting_down),
+            None => return false,
         };
-        if record.phase != CommandPhase::NativeAccess
-            || record.request_id != Some(claim.request_id)
-        {
-            return false;
-        }
 
-        if shutting_down || record.cancellation.is_cancelled() {
-            state.commands.remove(&claim.command_id);
-            state.request_to_command.remove(&claim.request_id);
-            self.changed.notify_all();
-            return false;
+        match outcome {
+            NativeAccessFinish::Pending => {
+                self.changed.notify_all();
+                true
+            }
+            NativeAccessFinish::Retire => {
+                state.commands.remove(&claim.command_id);
+                state.request_to_command.remove(&claim.request_id);
+                self.changed.notify_all();
+                false
+            }
+            NativeAccessFinish::Invalid => false,
         }
-
-        record.phase = CommandPhase::Pending;
-        self.changed.notify_all();
-        true
     }
 
     fn claim_completion(&self, request_id: RequestId) -> Option<CompletionClaim> {
         let mut state = self.lock();
         loop {
             let command_id = *state.request_to_command.get(&request_id)?;
-            let record = state.commands.get(&command_id)?;
+            let shutting_down = state.shutting_down;
+            let claim = state
+                .commands
+                .get_mut(&command_id)?
+                .claim_completion(request_id, shutting_down);
 
-            if record.cancellation.is_cancelled() || state.shutting_down {
-                return None;
-            }
-
-            match record.phase {
-                CommandPhase::Registered => {
-                    state = self.wait(state);
-                }
-                CommandPhase::Pending => {
-                    let record = state
-                        .commands
-                        .get_mut(&command_id)
-                        .expect("request index points to command");
-                    record.phase = CommandPhase::Completing;
-                    record.backing_retirement.take();
-                    let context = record.context.expect("async registration stores context");
+            match claim {
+                Claim::Wait => state = self.wait(state),
+                Claim::Acquired(context) => {
                     return Some(CompletionClaim {
                         request_id,
                         command_id,
                         context,
                     });
                 }
-                CommandPhase::NativeAccess | CommandPhase::Completing | CommandPhase::Invoked => {
-                    return None;
-                }
+                Claim::Unavailable => return None,
             }
         }
     }
@@ -390,10 +314,7 @@ impl CommandCoordinator {
         if state
             .commands
             .get(&claim.command_id)
-            .is_some_and(|record| {
-                record.phase == CommandPhase::Completing
-                    && record.request_id == Some(claim.request_id)
-            })
+            .is_some_and(|record| record.owns_completion(claim.request_id))
         {
             state.commands.remove(&claim.command_id);
             state.request_to_command.remove(&claim.request_id);
@@ -410,11 +331,11 @@ impl CommandCoordinator {
                 }
                 return;
             };
-            record.cancellation.cancel();
-            let retirement = record.backing_retirement.take();
+            let retirement = record.cancel();
+            let remove_pending = record.is_pending();
+            let request_id = record.request_id();
 
-            if record.phase == CommandPhase::Pending {
-                let request_id = record.request_id;
+            if remove_pending {
                 state.commands.remove(&command_id);
                 if let Some(request_id) = request_id {
                     state.request_to_command.remove(&request_id);
@@ -440,9 +361,10 @@ impl CommandCoordinator {
         let invalid = HResult::from_win32(ERROR_INVALID_PARAMETER);
 
         if result != pending {
-            if let Some(record) = state.commands.remove(&command_id) {
-                record.cancellation.cancel();
-                if let Some(request_id) = record.request_id {
+            if let Some(mut record) = state.commands.remove(&command_id) {
+                let request_id = record.request_id();
+                let _ = record.cancel();
+                if let Some(request_id) = request_id {
                     state.request_to_command.remove(&request_id);
                 }
             }
@@ -454,26 +376,30 @@ impl CommandCoordinator {
         let Some(record) = state.commands.get_mut(&command_id) else {
             return invalid;
         };
-        if record.cancellation.is_cancelled() || shutting_down {
-            let request_id = record.request_id;
-            state.commands.remove(&command_id);
-            if let Some(request_id) = request_id {
-                state.request_to_command.remove(&request_id);
-            }
-            self.changed.notify_all();
-            // The cancel callback means the originating I/O is already over;
-            // keeping ERROR_IO_PENDING avoids issuing a second completion.
-            return pending;
-        }
-        if record.phase != CommandPhase::Registered {
-            state.commands.remove(&command_id);
-            self.changed.notify_all();
-            return invalid;
-        }
+        let request_id = record.request_id();
+        let transition = record.transition_to_pending(shutting_down);
 
-        record.phase = CommandPhase::Pending;
-        self.changed.notify_all();
-        pending
+        match transition {
+            PendingTransition::Pending => {
+                self.changed.notify_all();
+                pending
+            }
+            PendingTransition::Retire => {
+                state.commands.remove(&command_id);
+                if let Some(request_id) = request_id {
+                    state.request_to_command.remove(&request_id);
+                }
+                self.changed.notify_all();
+                // The cancel callback means the originating I/O is already over;
+                // keeping ERROR_IO_PENDING avoids issuing a second completion.
+                pending
+            }
+            PendingTransition::Invalid => {
+                state.commands.remove(&command_id);
+                self.changed.notify_all();
+                invalid
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, RegistryState> {
@@ -501,9 +427,9 @@ impl CommandCallbacks for CommandCoordinator {
             return false;
         }
         let cancelled_before_entry = state.early_cancellations.remove(&command_id);
-        let record = CommandRecord::invoked();
+        let mut record = CommandRecord::invoked();
         if cancelled_before_entry {
-            record.cancellation.cancel();
+            let _ = record.cancel();
         }
         state.commands.insert(command_id, record);
         true
