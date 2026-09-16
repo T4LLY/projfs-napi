@@ -132,6 +132,13 @@ The package MUST preserve exactly-once completion ownership for asynchronous Pro
 - **WHEN** ProjFS cancellation claims a still-pending command before host completion
 - **THEN** later host completion SHALL NOT issue a second completion for that command
 
+#### Scenario: Invalid pending transition is rejected
+
+- **WHEN** an asynchronously registered command attempts an invalid or duplicate transition into the pending phase
+- **THEN** the provider SHALL reject that transition
+- **AND** retirement of that command SHALL remove both its native command ownership and its request-id lookup so no stale completion owner remains
+- **AND** any attached backing retirement SHALL run after registry ownership is released
+
 ### Requirement: ProjFS details remain encapsulated
 
 The public TypeScript API SHALL expose domain-neutral provider values and errors without requiring consumers to manage raw Win32 pointers, callback-data structures, or native buffer ownership.

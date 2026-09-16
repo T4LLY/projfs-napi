@@ -53,6 +53,17 @@ struct RegistryState {
     early_cancellations: HashSet<i32>,
 }
 
+impl RegistryState {
+    fn remove_command(&mut self, command_id: i32) -> Option<CommandRecord> {
+        let record = self.commands.remove(&command_id)?;
+        if let Some(request_id) = record.request_id() {
+            let mapped_command_id = self.request_to_command.remove(&request_id);
+            debug_assert_eq!(mapped_command_id, Some(command_id));
+        }
+        Some(record)
+    }
+}
+
 pub(crate) struct CommandCoordinator {
     state: Mutex<RegistryState>,
     changed: Condvar,
@@ -182,23 +193,18 @@ impl CommandCoordinator {
             state.shutting_down = true;
 
             let mut retirements = Vec::new();
-            let pending: Vec<(i32, Option<RequestId>)> = state
+            let pending: Vec<i32> = state
                 .commands
                 .iter_mut()
                 .filter_map(|(&command_id, record)| {
                     if let Some(retirement) = record.cancel() {
                         retirements.push(retirement);
                     }
-                    record
-                        .is_pending()
-                        .then_some((command_id, record.request_id()))
+                    record.is_pending().then_some(command_id)
                 })
                 .collect();
-            for (command_id, request_id) in pending {
-                state.commands.remove(&command_id);
-                if let Some(request_id) = request_id {
-                    state.request_to_command.remove(&request_id);
-                }
+            for command_id in pending {
+                state.remove_command(command_id);
             }
             self.changed.notify_all();
             retirements
@@ -276,8 +282,7 @@ impl CommandCoordinator {
                 true
             }
             NativeAccessFinish::Retire => {
-                state.commands.remove(&claim.command_id);
-                state.request_to_command.remove(&claim.request_id);
+                state.remove_command(claim.command_id);
                 self.changed.notify_all();
                 false
             }
@@ -316,8 +321,7 @@ impl CommandCoordinator {
             .get(&claim.command_id)
             .is_some_and(|record| record.owns_completion(claim.request_id))
         {
-            state.commands.remove(&claim.command_id);
-            state.request_to_command.remove(&claim.request_id);
+            state.remove_command(claim.command_id);
         }
         self.changed.notify_all();
     }
@@ -333,13 +337,9 @@ impl CommandCoordinator {
             };
             let retirement = record.cancel();
             let remove_pending = record.is_pending();
-            let request_id = record.request_id();
 
             if remove_pending {
-                state.commands.remove(&command_id);
-                if let Some(request_id) = request_id {
-                    state.request_to_command.remove(&request_id);
-                }
+                state.remove_command(command_id);
             }
             // NativeAccess owns a short-lived call such as PrjWriteFileData;
             // its release path observes cancellation and retires the command.
@@ -361,12 +361,8 @@ impl CommandCoordinator {
         let invalid = HResult::from_win32(ERROR_INVALID_PARAMETER);
 
         if result != pending {
-            if let Some(mut record) = state.commands.remove(&command_id) {
-                let request_id = record.request_id();
+            if let Some(mut record) = state.remove_command(command_id) {
                 let _ = record.cancel();
-                if let Some(request_id) = request_id {
-                    state.request_to_command.remove(&request_id);
-                }
             }
             self.changed.notify_all();
             return result;
@@ -376,7 +372,6 @@ impl CommandCoordinator {
         let Some(record) = state.commands.get_mut(&command_id) else {
             return invalid;
         };
-        let request_id = record.request_id();
         let transition = record.transition_to_pending(shutting_down);
 
         match transition {
@@ -385,18 +380,21 @@ impl CommandCoordinator {
                 pending
             }
             PendingTransition::Retire => {
-                state.commands.remove(&command_id);
-                if let Some(request_id) = request_id {
-                    state.request_to_command.remove(&request_id);
-                }
+                state.remove_command(command_id);
                 self.changed.notify_all();
                 // The cancel callback means the originating I/O is already over;
                 // keeping ERROR_IO_PENDING avoids issuing a second completion.
                 pending
             }
             PendingTransition::Invalid => {
-                state.commands.remove(&command_id);
+                let retirement = state
+                    .remove_command(command_id)
+                    .and_then(|mut record| record.cancel());
                 self.changed.notify_all();
+                drop(state);
+                if let Some(retirement) = retirement {
+                    retirement.retire();
+                }
                 invalid
             }
         }

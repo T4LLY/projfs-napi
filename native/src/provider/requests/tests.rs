@@ -8,6 +8,22 @@
         CallbackData::for_test(command_id)
     }
 
+    fn assert_registry_indexes_consistent(coordinator: &CommandCoordinator) {
+        let state = coordinator.lock();
+        for (&request_id, &command_id) in &state.request_to_command {
+            let record = state
+                .commands
+                .get(&command_id)
+                .expect("request index points to a live command");
+            assert_eq!(record.request_id(), Some(request_id));
+        }
+        for (&command_id, record) in &state.commands {
+            if let Some(request_id) = record.request_id() {
+                assert_eq!(state.request_to_command.get(&request_id), Some(&command_id));
+            }
+        }
+    }
+
     #[test]
     fn poisoned_command_registry_fails_closed() {
         use std::{
@@ -193,7 +209,6 @@
         assert!(coordinator.claim_completion(command.request_id()).is_none());
     }
 
-
     #[test]
     fn cancellation_during_native_access_retires_without_final_completion() {
         let coordinator = CommandCoordinator::default();
@@ -305,6 +320,44 @@
             coordinator.register_async(fake_data(19)),
             Err(AsyncRegistrationError::UnknownCommand)
         ));
+    }
+
+    #[test]
+    fn invalid_pending_transition_retires_both_registry_indexes() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let coordinator = CommandCoordinator::default();
+        started(&coordinator, 20);
+        let command = coordinator.register_async(fake_data(20)).expect("register");
+        let retired = Arc::new(AtomicUsize::new(0));
+        let retired_sink = retired.clone();
+        coordinator.replace_backing_retirement(
+            command.request_id(),
+            Some(BackingRetirement::new(move || {
+                retired_sink.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+        let pending = HResult::from_win32(ERROR_IO_PENDING);
+
+        assert_eq!(
+            CommandCallbacks::callback_finished(&coordinator, 20, pending),
+            pending
+        );
+        assert_registry_indexes_consistent(&coordinator);
+
+        assert_eq!(
+            CommandCallbacks::callback_finished(&coordinator, 20, pending),
+            HResult::from_win32(ERROR_INVALID_PARAMETER)
+        );
+        assert_eq!(retired.load(Ordering::SeqCst), 1);
+        assert_registry_indexes_consistent(&coordinator);
+
+        let state = coordinator.lock();
+        assert!(!state.commands.contains_key(&20));
+        assert!(!state.request_to_command.contains_key(&command.request_id()));
     }
 
     #[test]

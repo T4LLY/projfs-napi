@@ -312,3 +312,88 @@ fn hydration_error_hresult(error: HydrationError) -> HResult {
         | HydrationError::BufferLengthMismatch { .. } => HResult::from_win32(ERROR_INVALID_PARAMETER),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        backing::{DirectoryEnumerationRequest, PlaceholderRequest},
+        namespace::{EntryMetadata, NamespaceEntry},
+        windows::{CallbackData, CommandCallbacks, PlaceholderVersion},
+    };
+
+    struct ChunkedBacking;
+
+    impl BackingSource for ChunkedBacking {
+        fn max_file_read_length(&self) -> u32 {
+            4096
+        }
+
+        fn get_placeholder(
+            &self,
+            _request: PlaceholderRequest,
+            _completion: BackingCompletion<Option<PlaceholderInfo>>,
+        ) -> BackingDispatch<Option<PlaceholderInfo>> {
+            unreachable!("hydration admission test does not dispatch placeholder lookup")
+        }
+
+        fn enumerate_directory(
+            &self,
+            _request: DirectoryEnumerationRequest,
+            _completion: BackingCompletion<Vec<NamespaceEntry>>,
+        ) -> BackingDispatch<Vec<NamespaceEntry>> {
+            unreachable!("hydration admission test does not enumerate")
+        }
+
+        fn read_file(
+            &self,
+            _request: FileReadRequest,
+            _completion: BackingCompletion<FileData>,
+        ) -> BackingDispatch<FileData> {
+            unreachable!("hydration admission test inspects requests before dispatch")
+        }
+    }
+
+    #[test]
+    fn hydration_marks_only_the_first_chunk_as_new_admission() {
+        let commands = Arc::new(CommandCoordinator::default());
+        assert!(CommandCallbacks::callback_started(commands.as_ref(), 70));
+        let command = commands
+            .register_async(CallbackData::for_test(70))
+            .expect("register hydration command");
+        let runtime = Arc::new(HydrationRuntime::new(Arc::new(ChunkedBacking), commands));
+        let metadata = EntryMetadata::new(EntryKind::File, 8192, 0, 0, 0, 0, 0)
+            .expect("file metadata");
+        let placeholder = PlaceholderInfo::new(
+            metadata,
+            PlaceholderVersion::new([0; 128], [0; 128]),
+        );
+        let mut operation = runtime
+            .prepare_operation(
+                command.request_id(),
+                command.cancellation(),
+                VirtualizationContextRef::for_test(),
+                GuidValue::from_u128(1),
+                OsString::from("file.bin"),
+                0,
+                8192,
+                4096,
+                Ok(Some(placeholder)),
+            )
+            .expect("prepare hydration");
+
+        let first_chunk = operation.chunks.pop_front().expect("first chunk");
+        let second_chunk = operation.chunks.pop_front().expect("second chunk");
+        assert!(operation.chunks.is_empty());
+
+        let first = operation.next_file_read_request(first_chunk);
+        let second = operation.next_file_read_request(second_chunk);
+
+        assert_eq!(first.byte_offset(), 0);
+        assert_eq!(first.length(), 4096);
+        assert_eq!(first.admission(), FileReadAdmission::New);
+        assert_eq!(second.byte_offset(), 4096);
+        assert_eq!(second.length(), 4096);
+        assert_eq!(second.admission(), FileReadAdmission::Continuation);
+    }
+}
