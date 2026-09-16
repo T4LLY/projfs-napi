@@ -3,15 +3,13 @@ use std::{ffi::OsString, sync::Arc};
 use crate::{
     backing::{
         BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
-        DirectoryEnumerationRequest, PlaceholderRequest,
+        PlaceholderRequest,
     },
     diagnostics::{
         DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
         record as record_diagnostic,
     },
-    namespace::{
-        DirectoryEnumerations, EnumerationFillOutcome, NamespaceEntry, PlaceholderInfo,
-    },
+    namespace::PlaceholderInfo,
     windows::{
         CallbackData, DirectoryEntryBufferHandle, GuidValue, HResult, RequiredCallbacks,
         SearchExpression, E_FAIL, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
@@ -24,8 +22,10 @@ use super::{
     requests::{AsyncCommand, AsyncRegistrationError, CommandCoordinator, RequestId},
 };
 
+mod enumeration;
 mod hydration;
 
+use enumeration::EnumerationRuntime;
 use hydration::HydrationRuntime;
 
 /// N-API-independent coordinator that turns ProjFS callbacks into backing
@@ -33,7 +33,7 @@ use hydration::HydrationRuntime;
 pub(crate) struct ProviderRuntime {
     backing: Arc<dyn BackingSource>,
     commands: Arc<CommandCoordinator>,
-    enumerations: Arc<DirectoryEnumerations>,
+    enumeration: EnumerationRuntime,
     diagnostics: Option<SharedDiagnosticSink>,
 }
 
@@ -43,10 +43,15 @@ impl ProviderRuntime {
         commands: Arc<CommandCoordinator>,
         diagnostics: Option<SharedDiagnosticSink>,
     ) -> Self {
+        let enumeration = EnumerationRuntime::new(
+            backing.clone(),
+            commands.clone(),
+            diagnostics.clone(),
+        );
         Self {
             backing,
             commands,
-            enumerations: Arc::new(DirectoryEnumerations::default()),
+            enumeration,
             diagnostics,
         }
     }
@@ -133,15 +138,7 @@ impl RequiredCallbacks for ProviderRuntime {
         data: CallbackData<'_>,
         enumeration_id: GuidValue,
     ) -> HResult {
-        self.record_callback(
-            data,
-            DiagnosticStage::ProviderRuntimeEntered,
-            DiagnosticOperation::StartDirectoryEnumeration,
-        );
-        self.enumerations
-            .start(enumeration_id)
-            .map(|()| HResult::new(S_OK))
-            .unwrap_or_else(|_| HResult::from_win32(ERROR_INVALID_PARAMETER))
+        self.enumeration.start(data, enumeration_id)
     }
 
     fn end_directory_enumeration(
@@ -149,15 +146,7 @@ impl RequiredCallbacks for ProviderRuntime {
         data: CallbackData<'_>,
         enumeration_id: GuidValue,
     ) -> HResult {
-        self.record_callback(
-            data,
-            DiagnosticStage::ProviderRuntimeEntered,
-            DiagnosticOperation::EndDirectoryEnumeration,
-        );
-        self.enumerations
-            .end(enumeration_id)
-            .map(|()| HResult::new(S_OK))
-            .unwrap_or_else(|_| HResult::from_win32(ERROR_INVALID_PARAMETER))
+        self.enumeration.end(data, enumeration_id)
     }
 
     fn get_directory_enumeration(
@@ -167,134 +156,8 @@ impl RequiredCallbacks for ProviderRuntime {
         search_expression: Option<SearchExpression<'_>>,
         buffer: DirectoryEntryBufferHandle,
     ) -> HResult {
-        self.record_callback(
-            data,
-            DiagnosticStage::ProviderRuntimeEntered,
-            DiagnosticOperation::GetDirectoryEnumeration,
-        );
-        let path = match Self::callback_path(data) {
-            Ok(path) => path,
-            Err(error) => return error,
-        };
-        let command = match self.register(data) {
-            Ok(command) => command,
-            Err(error) => return error,
-        };
-        let flags = data.flags();
-        let search_expression = search_expression.and_then(SearchExpression::to_os_string);
-        let request_id = command.request_id();
-        let commands = self.commands.clone();
-        let enumerations = self.enumerations.clone();
-        let completion_search = search_expression.clone();
-        let completion_diagnostic_search = search_expression.clone();
-
-        let diagnostics = self.diagnostics.clone();
-        let diagnostic_path = path.clone();
-        let diagnostic_command_id = data.command_id();
-        let completion = BackingCompletion::<Vec<NamespaceEntry>>::new(move |result| {
-            let _ = commands.complete_native(request_id, move |context, command_id| {
-                let (hresult, item_count, fill_outcome) = match result {
-                    Ok(entries) => {
-                        let item_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-                        let outcome: EnumerationFillOutcome = enumerations.fill(
-                            enumeration_id,
-                            flags,
-                            completion_search,
-                            entries,
-                            buffer,
-                        );
-                        (outcome.hresult(), Some(item_count), Some(outcome))
-                    }
-                    Err(error) => (backing_error(error), None, None),
-                };
-                let mut event = DiagnosticEvent::new(
-                    DiagnosticStage::BackingDispatchCompleted,
-                    DiagnosticOperation::GetDirectoryEnumeration,
-                )
-                .with_command_id(diagnostic_command_id)
-                .with_path(Some(diagnostic_path))
-                .with_hresult(hresult.value())
-                .with_callback_flags(flags)
-                .with_search_expression(completion_diagnostic_search);
-                if let Some(item_count) = item_count {
-                    event = event.with_item_count(item_count);
-                }
-                if let Some(outcome) = fill_outcome {
-                    event = event.with_enumeration_fill(
-                        outcome.matched_item_count(),
-                        outcome.projected_item_count(),
-                        outcome.buffer_full(),
-                    );
-                }
-                record_diagnostic(&diagnostics, event);
-                context.complete_enumeration_command(command_id, hresult, buffer)
-            });
-        });
-
-        match self.backing.enumerate_directory(
-            DirectoryEnumerationRequest::new(path.clone()),
-            completion,
-        ) {
-            BackingDispatch::Complete(Ok(entries)) => {
-                let item_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-                let diagnostic_search = search_expression.clone();
-                let outcome: EnumerationFillOutcome = self.enumerations.fill(
-                    enumeration_id,
-                    flags,
-                    search_expression,
-                    entries,
-                    buffer,
-                );
-                let hresult = outcome.hresult();
-                record_diagnostic(
-                    &self.diagnostics,
-                    DiagnosticEvent::new(
-                        DiagnosticStage::BackingDispatchCompleted,
-                        DiagnosticOperation::GetDirectoryEnumeration,
-                    )
-                    .with_command_id(data.command_id())
-                    .with_path(Some(path))
-                    .with_hresult(hresult.value())
-                    .with_item_count(item_count)
-                    .with_callback_flags(flags)
-                    .with_search_expression(diagnostic_search)
-                    .with_enumeration_fill(
-                        outcome.matched_item_count(),
-                        outcome.projected_item_count(),
-                        outcome.buffer_full(),
-                    ),
-                );
-                hresult
-            }
-            BackingDispatch::Complete(Err(error)) => {
-                let hresult = backing_error(error);
-                record_diagnostic(
-                    &self.diagnostics,
-                    DiagnosticEvent::new(
-                        DiagnosticStage::BackingDispatchCompleted,
-                        DiagnosticOperation::GetDirectoryEnumeration,
-                    )
-                    .with_command_id(data.command_id())
-                    .with_path(Some(path))
-                    .with_hresult(hresult.value()),
-                );
-                hresult
-            }
-            BackingDispatch::Pending(retirement) => {
-                self.commands
-                    .replace_backing_retirement(request_id, retirement);
-                record_diagnostic(
-                    &self.diagnostics,
-                    DiagnosticEvent::new(
-                        DiagnosticStage::BackingDispatchPending,
-                        DiagnosticOperation::GetDirectoryEnumeration,
-                    )
-                    .with_command_id(data.command_id())
-                    .with_path(Some(path)),
-                );
-                HResult::from_win32(ERROR_IO_PENDING)
-            }
-        }
+        self.enumeration
+            .get(data, enumeration_id, search_expression, buffer)
     }
 
     fn get_placeholder_info(&self, data: CallbackData<'_>) -> HResult {

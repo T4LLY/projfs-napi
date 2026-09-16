@@ -122,7 +122,12 @@ projfs/
 │       │   ├── mod.rs
 │       │   ├── lifecycle.rs
 │       │   ├── requests.rs
-│       │   └── cancellation.rs
+│       │   ├── cancellation.rs
+│       │   ├── notification_runtime.rs
+│       │   ├── runtime.rs
+│       │   └── runtime/
+│       │       ├── enumeration.rs
+│       │       └── hydration.rs
 │       │
 │       ├── namespace/
 │       │   ├── mod.rs
@@ -382,7 +387,7 @@ The napi-rs threadsafe functions use `CalleeHandled = false` because this bridge
 
 ### 21. Phase 14 public TypeScript provider API
 
-`native/src/provider/runtime.rs` is the N-API-independent dispatcher that finally connects the Phase 4-10 provider core to `BackingSource`. Required ProjFS callbacks are translated into owned backing requests, and a backing result either completes inline or uses the Phase 5 command coordinator after `ERROR_IO_PENDING`. Placeholder writes, directory-enumeration state, aligned hydration, cancellation, and HRESULT mapping stay in Rust rather than being reimplemented in TypeScript.
+`native/src/provider/runtime.rs` is the N-API-independent callback router that finally connects the Phase 4-10 provider core to `BackingSource`. Required ProjFS callbacks are translated into owned backing requests, and a backing result either completes inline or uses the Phase 5 command coordinator after `ERROR_IO_PENDING`. Directory-enumeration orchestration is isolated in `native/src/provider/runtime/enumeration.rs`, which owns enumeration-session state, backing dispatch, synchronous and deferred fill/completion flow, and enumeration diagnostics. File-data orchestration remains isolated in `native/src/provider/runtime/hydration.rs`. Placeholder writes, directory-enumeration state, aligned hydration, cancellation, and HRESULT mapping stay in Rust rather than being reimplemented in TypeScript.
 
 Asynchronous directory enumeration requires a distinct native completion path. ProjectedFSLib requires `PrjCompleteCommand` to receive `PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION` together with the original `PRJ_DIR_ENTRY_BUFFER_HANDLE`. The command coordinator therefore retains only the package's opaque, sendable buffer wrapper and constructs the non-`Send` SDK extended-parameter structure locally at the Windows call boundary. Ordinary asynchronous placeholder and file-data operations continue to use completion without extended parameters. Asynchronous notification mask completion remains outside this phase.
 
