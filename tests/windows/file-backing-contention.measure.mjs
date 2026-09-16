@@ -22,6 +22,7 @@ const DEFAULT_SOURCE_SIZE_MIB = 256;
 const WRITE_CHUNK_BYTES = 4 * 1024 * 1024;
 const MEASUREMENT_TIMEOUT_MS = 120_000;
 const PROVIDER_THREAD_COUNT = 1;
+const MAX_CONTENTION_RATIO = 3;
 
 function measurementSizeMiB() {
   const raw = process.env.PROJFS_FILE_BACKING_MEASURE_MIB;
@@ -208,12 +209,22 @@ test("measure NativeFileBacking callback contention", { timeout: MEASUREMENT_TIM
     };
 
     t.diagnostic(`FILE_BACKING_CONTENTION ${JSON.stringify(result)}`);
-    if (!overlapObservedAtProbeStart) {
-      t.diagnostic(
-        "measurement was inconclusive because hydration finished before the contention probe; "
-          + "rerun with a larger PROJFS_FILE_BACKING_MEASURE_MIB",
-      );
-    }
+
+    assert.equal(
+      overlapObservedAtProbeStart,
+      true,
+      "256 MiB hydration completed before the contention probe started",
+    );
+    assert.equal(
+      overlapObservedAtProbeEnd,
+      true,
+      "256 MiB hydration completed before the contention probe finished",
+    );
+    assert.notEqual(ratio, null, "contention ratio must be measurable");
+    assert.ok(
+      ratio <= MAX_CONTENTION_RATIO,
+      `NativeFileBacking contention ratio ${ratio.toFixed(3)} exceeded ${MAX_CONTENTION_RATIO.toFixed(1)}x`,
+    );
   } finally {
     await stopReader(reader);
     await provider?.close();
