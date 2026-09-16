@@ -12,7 +12,10 @@ use crate::{
     },
 };
 
-use super::{notification_runtime::ProviderNotificationRuntime, requests::CommandCoordinator};
+use super::{
+    diagnostic_observer::native_observer, notification_runtime::ProviderNotificationRuntime,
+    requests::CommandCoordinator,
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ProviderStartOptions {
@@ -188,7 +191,7 @@ impl ProviderLifecycle {
             commands.clone(),
             options.into_native(),
             None,
-            diagnostics,
+            native_observer(&diagnostics),
         )?;
         Ok(Self {
             state: LifecycleState::Running,
@@ -216,7 +219,7 @@ impl ProviderLifecycle {
                 commands.clone(),
                 diagnostics.clone(),
             )),
-            diagnostics,
+            native_observer(&diagnostics),
         )?;
         Ok(Self {
             state: LifecycleState::Running,

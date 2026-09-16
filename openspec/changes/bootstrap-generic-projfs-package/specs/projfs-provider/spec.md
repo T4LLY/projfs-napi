@@ -394,3 +394,8 @@ The native provider SHALL expose optional domain-neutral diagnostic stage events
 
 - **WHEN** the diagnostic bridge cannot enqueue an event
 - **THEN** the native provider SHALL discard that diagnostic event and continue the original provider operation without substituting an error result
+
+#### Scenario: Diagnostic observer panics
+
+- **WHEN** a native observer or diagnostic sink panics while observing provider start or a ProjectedFSLib callback
+- **THEN** the native provider SHALL contain that panic at the observation boundary and preserve the provider operation's original HRESULT and state-machine behavior

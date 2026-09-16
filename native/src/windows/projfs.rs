@@ -3,6 +3,7 @@ mod callbacks;
 mod context;
 mod lifecycle;
 mod notification;
+mod observer;
 mod types;
 mod wide;
 
@@ -20,6 +21,10 @@ pub(crate) use notification::{
     NativeNotification, NativeNotificationCallbacks, NativeNotificationKind,
     NativeNotificationMapping, NativeNotificationMask, NativeNotificationOptions,
     NativeNotificationResponse,
+};
+pub(crate) use observer::{
+    NativeCallbackOperation, NativeProviderEvent, NativeProviderObserver,
+    SharedNativeProviderObserver,
 };
 pub(crate) use types::{
     CachedItemMutationResult, FileBasicInfo, FileState, GuidValue, PlaceholderVersion,
