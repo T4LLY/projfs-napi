@@ -1,4 +1,5 @@
 mod cancellation;
+mod diagnostic_observer;
 mod lifecycle;
 mod notification_runtime;
 mod requests;

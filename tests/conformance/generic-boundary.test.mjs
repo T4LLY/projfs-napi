@@ -88,6 +88,18 @@ test("production source excludes known demand-runtime domain types", async () =>
   );
 });
 
+test("Windows adapter does not depend on the diagnostics domain", async () => {
+  const files = await sourceFiles("native/src/windows", new Set([".rs"]));
+  await assertFilesExcludePatterns(
+    files,
+    [
+      /(?:crate|super(?:::\s*super)*)::diagnostics\b/,
+      /\buse\s+crate::\{[^;]*\bdiagnostics(?:\s|::|,)/s,
+    ],
+    "Windows adapter source",
+  );
+});
+
 test("Rust provider core does not depend on the N-API adapter", async () => {
   const coreRoots = ["backing", "namespace", "notification", "provider", "windows"];
   const files = [

@@ -1,4 +1,8 @@
-use std::{ffi::OsString, sync::Arc};
+use std::{
+    ffi::OsString,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
+};
 
 use crate::notification::NotificationKind;
 
@@ -198,6 +202,35 @@ pub(crate) type SharedDiagnosticSink = Arc<dyn DiagnosticSink>;
 
 pub(crate) fn record(sink: &Option<SharedDiagnosticSink>, event: DiagnosticEvent) {
     if let Some(sink) = sink {
-        sink.record(event);
+        record_sink(sink, event);
+    }
+}
+
+pub(crate) fn record_sink(sink: &SharedDiagnosticSink, event: DiagnosticEvent) {
+    let _ = catch_unwind(AssertUnwindSafe(|| sink.record(event)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct PanickingSink;
+
+    impl DiagnosticSink for PanickingSink {
+        fn record(&self, _event: DiagnosticEvent) {
+            panic!("diagnostic failure");
+        }
+    }
+
+    #[test]
+    fn sink_panics_are_best_effort() {
+        let sink: SharedDiagnosticSink = Arc::new(PanickingSink);
+        record(
+            &Some(sink),
+            DiagnosticEvent::new(
+                DiagnosticStage::ProviderRuntimeEntered,
+                DiagnosticOperation::GetFileData,
+            ),
+        );
     }
 }

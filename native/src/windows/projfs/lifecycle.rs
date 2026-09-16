@@ -13,16 +13,12 @@ use windows_sys::Win32::Storage::ProjectedFileSystem::{
     PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_STARTVIRTUALIZING_OPTIONS,
 };
 
-use crate::diagnostics::{
-    DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
-    record as record_diagnostic,
-};
-
 use super::{
     super::error::{ProjectedFsError, Result},
     callbacks::{callback_table, CallbackInstance, CommandCallbacks, RequiredCallbacks},
     context::VirtualizationContextRef,
     notification::{NativeNotificationOptions, NotificationMappingStorage},
+    observer::{NativeProviderEvent, SharedNativeProviderObserver, observe},
     types::{FileState, PlaceholderVersion, VirtualizationInstanceId},
     wide::WideInput,
 };
@@ -130,7 +126,7 @@ pub(crate) fn start_virtualizing(
     commands: Arc<dyn CommandCallbacks>,
     options: StartVirtualizingOptions,
     notifications: Option<NativeNotificationOptions>,
-    diagnostics: Option<SharedDiagnosticSink>,
+    observer: Option<SharedNativeProviderObserver>,
 ) -> Result<VirtualizationContext> {
     let root = WideInput::from_path(root_path, "root_path")?;
     let (notification_callbacks, notification_mappings) = match notifications {
@@ -141,7 +137,7 @@ pub(crate) fn start_virtualizing(
         callbacks,
         notification_callbacks,
         commands,
-        diagnostics,
+        observer.clone(),
     ));
     let instance_context = (&*callback_instance as *const CallbackInstance).cast::<c_void>();
     let raw_callbacks = callback_table(&callback_instance);
@@ -151,32 +147,25 @@ pub(crate) fn start_virtualizing(
     let notification_mapping_count = notification_mapping_storage.count()?;
     let notification_callback_registered = callback_instance.has_notifications();
     if notification_mappings.is_empty() {
-        record_diagnostic(
-            callback_instance.diagnostics(),
-            DiagnosticEvent::new(
-                DiagnosticStage::ProviderStartConfigured,
-                DiagnosticOperation::StartProvider,
-            )
-            .with_notification_registration(
+        observe(
+            &observer,
+            NativeProviderEvent::StartConfigured {
+                path: None,
                 notification_mapping_count,
-                None,
+                notification_mask: None,
                 notification_callback_registered,
-            ),
+            },
         );
     } else {
         for mapping in &notification_mappings {
-            record_diagnostic(
-                callback_instance.diagnostics(),
-                DiagnosticEvent::new(
-                    DiagnosticStage::ProviderStartConfigured,
-                    DiagnosticOperation::StartProvider,
-                )
-                .with_path(Some(mapping.root.clone()))
-                .with_notification_registration(
+            observe(
+                &observer,
+                NativeProviderEvent::StartConfigured {
+                    path: Some(mapping.root.clone()),
                     notification_mapping_count,
-                    Some(mapping.mask.raw()),
+                    notification_mask: Some(mapping.mask.raw()),
                     notification_callback_registered,
-                ),
+                },
             );
         }
     }
@@ -210,18 +199,13 @@ pub(crate) fn start_virtualizing(
             &mut context,
         )
     };
-    record_diagnostic(
-        callback_instance.diagnostics(),
-        DiagnosticEvent::new(
-            DiagnosticStage::ProviderStartCompleted,
-            DiagnosticOperation::StartProvider,
-        )
-        .with_hresult(hresult)
-        .with_notification_registration(
+    observe(
+        &observer,
+        NativeProviderEvent::StartCompleted {
+            hresult,
             notification_mapping_count,
-            None,
             notification_callback_registered,
-        ),
+        },
     );
     ProjectedFsError::from_hresult("PrjStartVirtualizing", hresult)?;
     VirtualizationContext::from_raw(context, callback_instance, notification_mapping_storage)

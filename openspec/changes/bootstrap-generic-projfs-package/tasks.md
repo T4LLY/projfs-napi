@@ -63,3 +63,6 @@
 - [x] 8.4 Bound newly admitted native-file reads, apply non-blocking fail-closed backpressure on saturation, and preserve off-callback-thread continuation admission for already-accepted hydrations.
 - [x] 8.5 Select the production native-file transfer cap from Windows measurement results and verify the resulting throughput/latency trade-off.
 - [ ] 8.6 Re-run the 256 MiB contention scenario and add the final regression threshold only after the production cap is fixed.
+## 9. Architecture hardening
+
+- [x] 9.1 Remove the reverse Windows-to-diagnostics dependency through a provider-owned native observation adapter and contain observer/diagnostic panics at the best-effort boundary.
