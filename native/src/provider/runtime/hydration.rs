@@ -2,7 +2,8 @@ use std::{collections::VecDeque, ffi::OsString, sync::Arc};
 
 use crate::{
     backing::{
-        BackingCompletion, BackingDispatch, BackingError, BackingSource, FileData, FileReadRequest,
+        BackingCompletion, BackingDispatch, BackingError, BackingSource, FileData,
+        FileReadAdmission, FileReadRequest,
     },
     namespace::{EntryKind, HydrationChunk, HydrationError, HydrationPlan, PlaceholderInfo},
     windows::{
@@ -136,6 +137,7 @@ impl HydrationRuntime {
             data_stream_id,
             path,
             chunks,
+            next_read_admission: FileReadAdmission::New,
         })
     }
 }
@@ -149,6 +151,7 @@ struct HydrationOperation {
     data_stream_id: GuidValue,
     path: OsString,
     chunks: VecDeque<HydrationChunk>,
+    next_read_admission: FileReadAdmission,
 }
 
 impl HydrationOperation {
@@ -160,14 +163,12 @@ impl HydrationOperation {
             let Some(chunk) = self.chunks.pop_front() else {
                 return HResult::new(S_OK);
             };
+            let request = self.next_file_read_request(chunk);
             let continuation = self.clone();
             let completion = BackingCompletion::new(move |result| {
                 continuation.finish_chunk_async(chunk, result);
             });
-            match self.runtime.backing.read_file(
-                FileReadRequest::new(self.path.clone(), chunk.byte_offset(), chunk.length()),
-                completion,
-            ) {
+            match self.runtime.backing.read_file(request, completion) {
                 BackingDispatch::Complete(result) => {
                     let data = match validate_file_data(chunk, result) {
                         Ok(data) => data,
@@ -205,14 +206,12 @@ impl HydrationOperation {
                 let _ = self.runtime.commands.complete(self.request_id, HResult::new(S_OK));
                 return;
             };
+            let request = self.next_file_read_request(chunk);
             let continuation = self.clone();
             let completion = BackingCompletion::new(move |result| {
                 continuation.finish_chunk_async(chunk, result);
             });
-            match self.runtime.backing.read_file(
-                FileReadRequest::new(self.path.clone(), chunk.byte_offset(), chunk.length()),
-                completion,
-            ) {
+            match self.runtime.backing.read_file(request, completion) {
                 BackingDispatch::Complete(result) => {
                     let data = match validate_file_data(chunk, result) {
                         Ok(data) => data,
@@ -233,6 +232,13 @@ impl HydrationOperation {
                 }
             }
         }
+    }
+
+    fn next_file_read_request(&mut self, chunk: HydrationChunk) -> FileReadRequest {
+        let admission = self.next_read_admission;
+        self.next_read_admission = FileReadAdmission::Continuation;
+        FileReadRequest::new(self.path.clone(), chunk.byte_offset(), chunk.length())
+            .with_admission(admission)
     }
 
     fn finish_chunk_async(self, chunk: HydrationChunk, result: Result<FileData, BackingError>) {
