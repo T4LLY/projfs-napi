@@ -119,7 +119,7 @@ fn retired_queued_read_is_discarded_before_local_io_starts() {
     let read_started = Arc::new(AtomicBool::new(false));
     let worker_read_started = read_started.clone();
     let (completion, result) = deferred_completion();
-    let dispatch = dispatch_deferred_read(&executor, completion, move || {
+    let dispatch = dispatch_deferred_read(&executor, FileReadAdmission::New, completion, move || {
         worker_read_started.store(true, Ordering::SeqCst);
         Ok(FileData::new(vec![1]))
     });
@@ -149,7 +149,7 @@ fn retirement_during_running_read_discards_late_result() {
     let (read_entered_tx, read_entered_rx) = mpsc::channel();
     let (release_read_tx, release_read_rx) = mpsc::channel();
     let (completion, result) = deferred_completion();
-    let dispatch = dispatch_deferred_read(&executor, completion, move || {
+    let dispatch = dispatch_deferred_read(&executor, FileReadAdmission::New, completion, move || {
         read_entered_tx.send(()).expect("announce read start");
         release_read_rx.recv().expect("release read");
         Ok(FileData::new(vec![1, 2, 3]))
@@ -193,7 +193,7 @@ fn saturated_read_queue_fails_dispatch_without_completion() {
     executor.io.submit(|| {}).expect("fill waiting queue");
 
     let (completion, result) = deferred_completion();
-    let dispatch = dispatch_deferred_read(&executor, completion, || {
+    let dispatch = dispatch_deferred_read(&executor, FileReadAdmission::New, completion, || {
         panic!("saturated read must never execute")
     });
     let BackingDispatch::Complete(Err(error)) = dispatch else {
@@ -228,13 +228,16 @@ fn accepted_read_continuation_waits_for_capacity_without_failing_mid_hydration()
                 .send("continuation-complete")
                 .expect("announce continuation completion");
         });
-        let dispatch = dispatch_deferred_read(&continuation_executor, continuation, || {
-            Ok(FileData::new(vec![2]))
-        });
+        let dispatch = dispatch_deferred_read(
+            &continuation_executor,
+            FileReadAdmission::Continuation,
+            continuation,
+            || Ok(FileData::new(vec![2])),
+        );
         assert!(matches!(dispatch, BackingDispatch::Pending(Some(_))));
     });
 
-    let first = dispatch_deferred_read(&executor, first_completion, move || {
+    let first = dispatch_deferred_read(&executor, FileReadAdmission::New, first_completion, move || {
         first_entered_tx.send(()).expect("announce first read");
         release_first_rx.recv().expect("release first read");
         Ok(FileData::new(vec![1]))
@@ -251,7 +254,7 @@ fn accepted_read_continuation_waits_for_capacity_without_failing_mid_hydration()
             .send("probe-complete")
             .expect("announce probe completion");
     });
-    let probe = dispatch_deferred_read(&executor, probe_completion, || {
+    let probe = dispatch_deferred_read(&executor, FileReadAdmission::New, probe_completion, || {
         Ok(FileData::new(vec![9]))
     });
     assert!(matches!(probe, BackingDispatch::Pending(Some(_))));
@@ -282,7 +285,7 @@ fn accepted_read_continuation_waits_for_capacity_without_failing_mid_hydration()
 fn panicking_read_completes_as_unavailable_and_lane_remains_usable() {
     let executor = NativeFileReadExecutor::new(1, 1).expect("executor");
     let (completion, result) = deferred_completion();
-    let dispatch = dispatch_deferred_read(&executor, completion, || {
+    let dispatch = dispatch_deferred_read(&executor, FileReadAdmission::New, completion, || {
         panic!("intentional native file read panic")
     });
     assert!(matches!(dispatch, BackingDispatch::Pending(Some(_))));
@@ -295,7 +298,7 @@ fn panicking_read_completes_as_unavailable_and_lane_remains_usable() {
     assert_eq!(error.to_string(), "native file backing read panicked");
 
     let (completion, result) = deferred_completion();
-    let dispatch = dispatch_deferred_read(&executor, completion, || {
+    let dispatch = dispatch_deferred_read(&executor, FileReadAdmission::New, completion, || {
         Ok(FileData::new(vec![9]))
     });
     assert!(matches!(dispatch, BackingDispatch::Pending(Some(_))));

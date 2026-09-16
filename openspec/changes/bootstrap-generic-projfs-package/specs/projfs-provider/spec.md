@@ -53,6 +53,7 @@ The package SHALL support both a native file-backed mode for projected content t
 - **AND** the native-file worker lane SHALL bound newly admitted queued reads in addition to bounding active workers, and new admission SHALL NOT block the originating ProjFS callback thread
 - **AND** when that private queue is saturated, a newly arriving read SHALL fail closed rather than accumulating unbounded pending work
 - **AND** a next-chunk continuation produced by an already-accepted native-file hydration SHALL NOT fail solely because the new-read queue is saturated
+- **AND** whether a native-file read is a new admission or an accepted hydration continuation SHALL be determined explicitly from provider hydration state rather than inferred from worker-thread or thread-local execution context
 - **AND** any wait for capacity needed by that accepted continuation SHALL occur only on a package-owned admission lane, never on the originating ProjFS callback thread
 - **AND** while an accepted continuation is waiting for capacity, newly arriving reads SHALL fail closed so they cannot indefinitely prevent that continuation from progressing
 - **AND** each native-file backing read SHALL be bounded by a private transfer cap so a single local read cannot monopolize the native-file worker for the full requested hydration range

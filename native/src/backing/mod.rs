@@ -181,11 +181,18 @@ impl DirectoryEnumerationRequest {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FileReadAdmission {
+    New,
+    Continuation,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct FileReadRequest {
     path: OsString,
     byte_offset: u64,
     length: u32,
+    admission: FileReadAdmission,
 }
 
 impl FileReadRequest {
@@ -194,7 +201,13 @@ impl FileReadRequest {
             path: path.into(),
             byte_offset,
             length,
+            admission: FileReadAdmission::New,
         }
+    }
+
+    pub(crate) fn with_admission(mut self, admission: FileReadAdmission) -> Self {
+        self.admission = admission;
+        self
     }
 
     pub(crate) fn path(&self) -> &std::ffi::OsStr {
@@ -207,6 +220,10 @@ impl FileReadRequest {
 
     pub(crate) const fn length(&self) -> u32 {
         self.length
+    }
+
+    pub(crate) const fn admission(&self) -> FileReadAdmission {
+        self.admission
     }
 }
 
@@ -320,6 +337,10 @@ mod tests {
         assert_eq!(request.path(), std::ffi::OsStr::new("dir\\file.bin"));
         assert_eq!(request.byte_offset(), 4096);
         assert_eq!(request.length(), 512);
+        assert_eq!(request.admission(), FileReadAdmission::New);
+
+        let continuation = request.with_admission(FileReadAdmission::Continuation);
+        assert_eq!(continuation.admission(), FileReadAdmission::Continuation);
     }
 
     #[test]

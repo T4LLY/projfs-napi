@@ -1,5 +1,4 @@
 use std::{
-    cell::Cell,
     fs::File,
     os::windows::fs::FileExt,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -18,7 +17,7 @@ use crate::{
 
 use super::super::{
     BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingRetirement, FileData,
-    FileReadRequest,
+    FileReadAdmission, FileReadRequest,
 };
 use super::NativeFileBackingBuildError;
 
@@ -58,17 +57,15 @@ pub(super) fn dispatch_read(
         Ok(executor) => executor,
         Err(error) => return BackingDispatch::fail(error),
     };
-    dispatch_deferred_read(executor, completion, move || {
+    let admission = request.admission();
+    dispatch_deferred_read(executor, admission, completion, move || {
         read_source(source_path.as_ref(), projected_size, &request)
     })
 }
 
-thread_local! {
-    static IN_NATIVE_FILE_COMPLETION: Cell<bool> = const { Cell::new(false) };
-}
-
 fn dispatch_deferred_read(
     executor: &NativeFileReadExecutor,
+    admission: FileReadAdmission,
     completion: BackingCompletion<FileData>,
     read: impl FnOnce() -> Result<FileData, BackingError> + Send + 'static,
 ) -> BackingDispatch<FileData> {
@@ -89,16 +86,17 @@ fn dispatch_deferred_read(
                 "native file backing read panicked",
             ))
         });
-        with_native_file_completion(|| worker_pending.complete(result));
+        worker_pending.complete(result);
     };
 
-    let submit = if in_native_file_completion() {
-        let failed_pending = pending.clone();
-        executor.submit_continuation(job, move |error| {
-            failed_pending.complete(Err(executor_submit_error(error)));
-        })
-    } else {
-        executor.submit_new(job)
+    let submit = match admission {
+        FileReadAdmission::New => executor.submit_new(job),
+        FileReadAdmission::Continuation => {
+            let failed_pending = pending.clone();
+            executor.submit_continuation(job, move |error| {
+                failed_pending.complete(Err(executor_submit_error(error)));
+            })
+        }
     };
 
     if let Err(error) = submit {
@@ -169,26 +167,6 @@ impl NativeFileReadExecutor {
         }
         Ok(())
     }
-}
-
-fn in_native_file_completion() -> bool {
-    IN_NATIVE_FILE_COMPLETION.with(Cell::get)
-}
-
-fn with_native_file_completion<T>(complete: impl FnOnce() -> T) -> T {
-    struct RestoreCompletionContext(bool);
-
-    impl Drop for RestoreCompletionContext {
-        fn drop(&mut self) {
-            IN_NATIVE_FILE_COMPLETION.with(|active| active.set(self.0));
-        }
-    }
-
-    IN_NATIVE_FILE_COMPLETION.with(|active| {
-        let previous = active.replace(true);
-        let _restore = RestoreCompletionContext(previous);
-        complete()
-    })
 }
 
 fn native_file_executor() -> Result<&'static NativeFileReadExecutor, BackingError> {
