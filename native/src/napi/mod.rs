@@ -16,6 +16,8 @@ mod provider;
 mod state;
 #[cfg(windows)]
 mod types;
+#[cfg(windows)]
+mod versioned_file_backing;
 
 #[cfg(windows)]
 pub(crate) fn unref_threadsafe_function(

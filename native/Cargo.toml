@@ -15,6 +15,7 @@ napi-derive = "3.6"
 [target.'cfg(windows)'.dependencies]
 # Keep the generated ProjectedFSLib binding surface stable. Updating this
 # exact version requires the OpenSpec conformance inventory to be reviewed.
+im = "15.1"
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",
   "Win32_Storage_ProjectedFileSystem",

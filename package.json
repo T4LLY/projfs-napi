@@ -1,7 +1,6 @@
 {
   "name": "projfs",
   "version": "0.0.0",
-  "private": true,
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
@@ -12,7 +11,10 @@
     "test:windows": "node tests/windows/run.mjs",
     "measure:windows:file-backing": "node tests/windows/run.mjs --measure-file-backing",
     "measure:windows:file-backing-caps": "node tests/windows/run.mjs --measure-file-backing-caps",
-    "measure:windows:callback-duplicates": "node tests/windows/run.mjs --measure-callback-duplicates"
+    "measure:windows:callback-duplicates": "node tests/windows/run.mjs --measure-callback-duplicates",
+    "build": "tsc -p tsconfig.build.json",
+    "check": "npm run typecheck && npm run test:conformance",
+    "prepublishOnly": "npm run check && npm run build && npm run native:build"
   },
   "napi": {
     "binaryName": "projfs_native"
@@ -21,5 +23,17 @@
     "@napi-rs/cli": "^3.9.1",
     "@types/node": "^22.0.0",
     "typescript": "^5.8.0"
-  }
+  },
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "native/*.node",
+    "README.md"
+  ]
 }

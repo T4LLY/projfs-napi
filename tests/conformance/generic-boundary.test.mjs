@@ -138,3 +138,21 @@ test("public examples stay on the public TypeScript boundary", async () => {
     "public example source",
   );
 });
+
+test("published package exposes built TypeScript and native addon artifacts", async () => {
+  const packageJson = JSON.parse(await readFile(packageUrl, "utf8"));
+  assert.notEqual(packageJson.private, true);
+  assert.equal(packageJson.types, "./dist/index.d.ts");
+  assert.equal(packageJson.exports?.["."]?.import, "./dist/index.js");
+  assert.ok(packageJson.files.includes("dist/"));
+  assert.ok(packageJson.files.includes("native/*.node"));
+});
+
+test("versioned file backing remains generic and distinct from static backing", async () => {
+  const indexSource = await readFile(join(repositoryRoot, "src/index.ts"), "utf8");
+  const versionedSource = await readFile(join(repositoryRoot, "src/versioned-file-backing-store.ts"), "utf8");
+  assert.match(indexSource, /VersionedFileBackingStore/);
+  assert.match(versionedSource, /baseGeneration/);
+  assert.match(versionedSource, /generation/);
+  assert.doesNotMatch(versionedSource, /canonical|publication|baseline|demand/i);
+});

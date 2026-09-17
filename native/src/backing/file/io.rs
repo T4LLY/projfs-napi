@@ -31,7 +31,7 @@ const TEST_READ_CAP_MIB_ENV: &str = "PROJFS_TEST_NATIVE_FILE_READ_MAX_MIB";
 #[cfg(debug_assertions)]
 const TEST_WORKER_COUNT_ENV: &str = "PROJFS_TEST_NATIVE_FILE_WORKER_COUNT";
 
-pub(super) fn max_file_read_length() -> u32 {
+pub(in crate::backing) fn max_file_read_length() -> u32 {
     #[cfg(debug_assertions)]
     if let Some(value) = debug_mib_override(std::env::var_os(TEST_READ_CAP_MIB_ENV)) {
         return value;
@@ -40,7 +40,7 @@ pub(super) fn max_file_read_length() -> u32 {
     NATIVE_FILE_READ_MAX_BYTES
 }
 
-pub(super) fn dispatch_read(
+pub(in crate::backing) fn dispatch_read(
     source_path: Option<PathBuf>,
     projected_size: u64,
     request: FileReadRequest,
@@ -374,7 +374,7 @@ pub(super) fn read_source(
     Ok(FileData::new(bytes))
 }
 
-pub(super) fn validate_source(
+pub(in crate::backing) fn validate_source(
     virtual_path: &Path,
     placeholder: &PlaceholderInfo,
     source_path: Option<&PathBuf>,

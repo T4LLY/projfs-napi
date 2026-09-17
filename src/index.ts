@@ -13,6 +13,14 @@ export type {
 } from "./backing-store.js";
 export { FileBackingStore } from "./file-backing-store.js";
 export type { FileBackingEntry } from "./file-backing-store.js";
+export { VersionedFileBackingStore } from "./versioned-file-backing-store.js";
+export type {
+  VersionedFileBackingChange,
+  VersionedFileBackingDelta,
+  VersionedFileBackingEntry,
+  VersionedFileBackingSnapshot,
+  VersionedFileBackingValue,
+} from "./versioned-file-backing-store.js";
 export type {
   AlternateDataStream,
   DirectoryEntry,
