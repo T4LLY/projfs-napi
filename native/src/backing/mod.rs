@@ -3,8 +3,10 @@ use std::{ffi::OsString, fmt};
 use crate::namespace::{NamespaceEntry, PlaceholderInfo};
 
 mod file;
+mod versioned;
 
 pub(crate) use file::{NativeFileBacking, NativeFileEntry};
+pub(crate) use versioned::{NativeVersionedFileBacking, NativeVersionedFileChange, NativeVersionedFileDelta};
 
 pub(crate) type BackingResult<T> = Result<T, BackingError>;
 

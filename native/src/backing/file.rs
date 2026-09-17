@@ -10,7 +10,7 @@ use crate::{
     windows::compare_file_names,
 };
 
-mod io;
+pub(super) mod io;
 
 use super::{
     BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
@@ -41,6 +41,10 @@ impl NativeFileEntry {
             placeholder,
             source_path,
         }
+    }
+
+    pub(super) fn into_parts(self) -> (PathBuf, PlaceholderInfo, Option<PathBuf>) {
+        (self.path, self.placeholder, self.source_path)
     }
 }
 
@@ -454,7 +458,7 @@ impl ParsedEntry {
     }
 }
 
-fn parse_virtual_path(path: &OsStr, allow_root: bool) -> Result<Vec<OsString>, String> {
+pub(super) fn parse_virtual_path(path: &OsStr, allow_root: bool) -> Result<Vec<OsString>, String> {
     if path.is_empty() {
         return if allow_root {
             Ok(Vec::new())

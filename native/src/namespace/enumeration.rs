@@ -82,13 +82,9 @@ impl DirectoryEnumerations {
         enumeration_id: GuidValue,
         flags: i32,
         search_expression: Option<OsString>,
-        mut entries: Vec<NamespaceEntry>,
+        entries: Vec<NamespaceEntry>,
         buffer: DirectoryEntryBufferHandle,
     ) -> EnumerationFillOutcome {
-        if let Err(error) = sort_entries(&mut entries) {
-            return EnumerationFillOutcome::failed(native_error_hresult(error));
-        }
-
         let mut sessions = self.lock();
         let Some(session) = sessions.get_mut(&enumeration_id.as_u128()) else {
             return EnumerationFillOutcome::failed(HResult::from_win32(ERROR_INVALID_PARAMETER));
@@ -125,6 +121,7 @@ struct EnumerationSession {
     resume_after: Option<OsString>,
     completed: bool,
     first_get: bool,
+    entries: Option<Vec<NamespaceEntry>>,
 }
 
 impl EnumerationSession {
@@ -135,6 +132,7 @@ impl EnumerationSession {
             resume_after: None,
             completed: false,
             first_get: true,
+            entries: None,
         }
     }
 
@@ -145,6 +143,14 @@ impl EnumerationSession {
         entries: &[NamespaceEntry],
         sink: &mut impl DirectoryEntrySink,
     ) -> EnumerationFillOutcome {
+        if self.entries.is_none() {
+            let mut captured = entries.to_vec();
+            if let Err(error) = sort_entries(&mut captured) {
+                return EnumerationFillOutcome::failed(native_error_hresult(error));
+            }
+            self.entries = Some(captured);
+        }
+        let entries = self.entries.as_deref().unwrap_or(&[]);
         let restart = self.first_get || flags & PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN != 0;
         self.first_get = false;
 
@@ -503,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn continuation_accepts_new_entries_after_the_bookmark() {
+    fn continuation_keeps_the_first_retrieved_namespace_snapshot() {
         let mut session = EnumerationSession::new();
         let mut first = FakeSink::with_capacity(1);
         session.fill(0, None, &entries(&["a", "c"]), &mut first);
@@ -511,9 +517,6 @@ mod tests {
 
         let mut second = FakeSink::with_capacity(8);
         session.fill(0, None, &entries(&["a", "b", "c"]), &mut second);
-        assert_eq!(
-            second.names,
-            vec![OsString::from("b"), OsString::from("c")]
-        );
+        assert_eq!(second.names, vec![OsString::from("c")]);
     }
 }

@@ -241,6 +241,36 @@ export interface NativeFileBackingEntry {
   sourcePath?: string;
 }
 
+
+export interface NativeVersionedFileBackingEntry {
+  path: string;
+  placeholder: NativePlaceholderInfo;
+  sourcePath?: string;
+}
+
+export interface NativeVersionedFileBackingChange {
+  path: string;
+  entry?: NativeVersionedFileBackingEntry;
+}
+
+export interface NativeVersionedFileBackingDelta {
+  baseGeneration: string;
+  generation: string;
+  changes: NativeVersionedFileBackingChange[];
+}
+
+export interface NativeVersionedFileBackingHandle {
+  readonly generation: string;
+  applyDelta(delta: NativeVersionedFileBackingDelta): void;
+  startProvider(
+    root: string,
+    options: NativeProviderStartOptions,
+    notificationHandler?: NativeNotificationHandlerHandle,
+    notificationMappings?: NativeNotificationMapping[],
+    diagnosticHandler?: NativeDiagnosticHandlerHandle,
+  ): NativeProviderHandle;
+}
+
 export interface NativeFileBackingHandle {
   startProvider(
     root: string,
@@ -260,6 +290,10 @@ interface NativeBinding {
     readFile: (request: NativeFileReadRequest) => void,
   ) => NativeCallbackBackingHandle;
   NativeFileBacking: new (entries: NativeFileBackingEntry[]) => NativeFileBackingHandle;
+  NativeVersionedFileBacking: new (
+    generation: string,
+    entries: NativeVersionedFileBackingEntry[],
+  ) => NativeVersionedFileBackingHandle;
   NativeNotificationHandler: new (
     callback: (request: NativeNotificationRequest) => void,
   ) => NativeNotificationHandlerHandle;
@@ -277,7 +311,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 13;
+const NATIVE_API_VERSION = 14;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
