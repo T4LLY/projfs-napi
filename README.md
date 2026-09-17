@@ -2,4 +2,6 @@
 
 A standalone Node.js/TypeScript package backed by Rust for Windows Projected File System providers.
 
-The repository is currently private while its public package name and release contract are still being defined. The supported API is specified under `openspec/`.
+The npm package name is `projfs`. The package exposes its public TypeScript API from `dist/` and ships the Windows native addon required by the provider implementation.
+
+The supported API and behavioral contracts are specified under `openspec/`.
