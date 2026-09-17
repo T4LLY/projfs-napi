@@ -230,7 +230,7 @@ There is no public `Projection` abstraction in the initial API. A running `Provi
 
 ### 9. Phase 2 repository foundation
 
-The repository scaffold is intentionally non-publishable while the public npm package name and release policy remain undecided. The root `package.json` therefore uses a private working identity; it does not define the eventual public package name.
+The root npm package uses the scoped public identity `@t4lly/projfs`. Release timing and publication policy remain separate from this architecture contract; the repository package metadata MUST keep this scoped identity when producing npm artifacts.
 
 The Rust crate is likewise an internal `cdylib` named `projfs-native` with `publish = false`. Its Phase 2 N-API surface contains only a private ABI/version handshake used by `src/native.ts` to prove the build/load boundary. Provider operations are not exposed through that handshake and remain owned by later phases.
 
