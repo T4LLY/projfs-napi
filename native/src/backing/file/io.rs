@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs::File,
     os::windows::fs::FileExt,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -25,6 +26,7 @@ use super::NativeFileBackingBuildError;
 use std::ffi::OsString;
 
 const NATIVE_FILE_READ_MAX_BYTES: u32 = 4 * 1024 * 1024;
+const SOURCE_VALIDATION_MAX_WORKERS: usize = 8;
 
 #[cfg(debug_assertions)]
 const TEST_READ_CAP_MIB_ENV: &str = "PROJFS_TEST_NATIVE_FILE_READ_MAX_MIB";
@@ -374,56 +376,144 @@ pub(super) fn read_source(
     Ok(FileData::new(bytes))
 }
 
+pub(in crate::backing) fn validate_sources<'a>(
+    entries: impl IntoIterator<Item = (&'a Path, &'a PlaceholderInfo, Option<&'a PathBuf>)>,
+) -> Result<(), NativeFileBackingBuildError> {
+    enum Validation {
+        None,
+        Error(NativeFileBackingBuildError),
+        File {
+            virtual_path: PathBuf,
+            source_path: PathBuf,
+            expected: u64,
+            source_index: usize,
+        },
+    }
+
+    let mut source_indexes = HashMap::<PathBuf, usize>::new();
+    let mut source_paths = Vec::<PathBuf>::new();
+    let mut validations = Vec::new();
+
+    for (virtual_path, placeholder, source_path) in entries {
+        let is_symlink = placeholder.extended_info().is_some();
+        let is_file = placeholder.metadata().kind() == EntryKind::File;
+        let validation = match (is_file, is_symlink, source_path) {
+            (true, false, Some(source_path)) => {
+                let source_index = *source_indexes.entry(source_path.clone()).or_insert_with(|| {
+                    let index = source_paths.len();
+                    source_paths.push(source_path.clone());
+                    index
+                });
+                Validation::File {
+                    virtual_path: virtual_path.to_path_buf(),
+                    source_path: source_path.clone(),
+                    expected: placeholder.metadata().file_size(),
+                    source_index,
+                }
+            }
+            (true, false, None) => Validation::Error(NativeFileBackingBuildError::MissingSource {
+                path: virtual_path.to_path_buf(),
+            }),
+            (_, _, Some(source_path)) => Validation::Error(NativeFileBackingBuildError::UnexpectedSource {
+                path: virtual_path.to_path_buf(),
+                source_path: source_path.clone(),
+            }),
+            (_, _, None) => Validation::None,
+        };
+        validations.push(validation);
+    }
+
+    let observations = observe_sources(&source_paths);
+    for validation in validations {
+        match validation {
+            Validation::None => {}
+            Validation::Error(error) => return Err(error),
+            Validation::File {
+                virtual_path,
+                source_path,
+                expected,
+                source_index,
+            } => {
+                let observation = &observations[source_index];
+                let metadata = observation.as_ref().map_err(|detail| {
+                    NativeFileBackingBuildError::SourceUnavailable {
+                        path: virtual_path.clone(),
+                        source_path: source_path.clone(),
+                        detail: detail.clone(),
+                    }
+                })?;
+                if !metadata.is_file {
+                    return Err(NativeFileBackingBuildError::SourceNotRegularFile {
+                        path: virtual_path,
+                        source_path,
+                    });
+                }
+                if metadata.len != expected {
+                    return Err(NativeFileBackingBuildError::SourceSizeMismatch {
+                        path: virtual_path,
+                        source_path,
+                        expected,
+                        actual: metadata.len,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct SourceObservation {
+    is_file: bool,
+    len: u64,
+}
+
+fn observe_sources(source_paths: &[PathBuf]) -> Vec<Result<SourceObservation, String>> {
+    if source_paths.is_empty() {
+        return Vec::new();
+    }
+
+    let workers = thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .min(SOURCE_VALIDATION_MAX_WORKERS)
+        .min(source_paths.len());
+    if workers <= 1 {
+        return source_paths.iter().map(|path| observe_source(path)).collect();
+    }
+
+    let chunk_size = source_paths.len().div_ceil(workers);
+    thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for chunk in source_paths.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                chunk.iter().map(|path| observe_source(path)).collect::<Vec<_>>()
+            }));
+        }
+
+        let mut observations = Vec::with_capacity(source_paths.len());
+        for handle in handles {
+            observations.extend(handle.join().expect("source validation worker panicked"));
+        }
+        observations
+    })
+}
+
+fn observe_source(source_path: &Path) -> Result<SourceObservation, String> {
+    let file = File::open(source_path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    Ok(SourceObservation {
+        is_file: metadata.is_file(),
+        len: metadata.len(),
+    })
+}
+
 pub(in crate::backing) fn validate_source(
     virtual_path: &Path,
     placeholder: &PlaceholderInfo,
     source_path: Option<&PathBuf>,
 ) -> Result<(), NativeFileBackingBuildError> {
-    let is_symlink = placeholder.extended_info().is_some();
-    let is_file = placeholder.metadata().kind() == EntryKind::File;
-
-    match (is_file, is_symlink, source_path) {
-        (true, false, Some(source_path)) => {
-            let file = File::open(source_path).map_err(|error| {
-                NativeFileBackingBuildError::SourceUnavailable {
-                    path: virtual_path.to_path_buf(),
-                    source_path: source_path.clone(),
-                    detail: error.to_string(),
-                }
-            })?;
-            let metadata = file.metadata().map_err(|error| {
-                NativeFileBackingBuildError::SourceUnavailable {
-                    path: virtual_path.to_path_buf(),
-                    source_path: source_path.clone(),
-                    detail: error.to_string(),
-                }
-            })?;
-            if !metadata.is_file() {
-                return Err(NativeFileBackingBuildError::SourceNotRegularFile {
-                    path: virtual_path.to_path_buf(),
-                    source_path: source_path.clone(),
-                });
-            }
-            let expected = placeholder.metadata().file_size();
-            if metadata.len() != expected {
-                return Err(NativeFileBackingBuildError::SourceSizeMismatch {
-                    path: virtual_path.to_path_buf(),
-                    source_path: source_path.clone(),
-                    expected,
-                    actual: metadata.len(),
-                });
-            }
-            Ok(())
-        }
-        (true, false, None) => Err(NativeFileBackingBuildError::MissingSource {
-            path: virtual_path.to_path_buf(),
-        }),
-        (_, _, Some(source_path)) => Err(NativeFileBackingBuildError::UnexpectedSource {
-            path: virtual_path.to_path_buf(),
-            source_path: source_path.clone(),
-        }),
-        (_, _, None) => Ok(()),
-    }
+    validate_sources(std::iter::once((virtual_path, placeholder, source_path)))
 }
 
 fn io_error(path: &Path, error: std::io::Error) -> BackingError {

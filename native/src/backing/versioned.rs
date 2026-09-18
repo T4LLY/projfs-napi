@@ -148,10 +148,28 @@ impl VersionedFileSnapshot {
         entries: impl IntoIterator<Item = NativeFileEntry>,
     ) -> Result<Self, String> {
         validate_generation(&generation, None)?;
-        let mut pending = entries
-            .into_iter()
-            .map(parse_entry)
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut pending = Vec::new();
+        let mut parse_error = None;
+        for input in entries {
+            match parse_entry_unvalidated(input) {
+                Ok(entry) => pending.push(entry),
+                Err(error) => {
+                    parse_error = Some(error);
+                    break;
+                }
+            }
+        }
+        io::validate_sources(pending.iter().map(|entry| {
+            (
+                entry.path.as_path(),
+                &entry.placeholder,
+                entry.source_path.as_ref(),
+            )
+        }))
+        .map_err(|error| error.to_string())?;
+        if let Some(error) = parse_error {
+            return Err(error);
+        }
         pending.sort_by_key(|entry| path_depth(&entry.path));
 
         let mut indexed: HashMap<PathBuf, Arc<VersionedEntry>> = HashMap::new();
@@ -380,10 +398,16 @@ impl VersionedFileSnapshot {
 }
 
 fn parse_entry(input: NativeFileEntry) -> Result<VersionedEntry, String> {
+    let entry = parse_entry_unvalidated(input)?;
+    io::validate_source(&entry.path, &entry.placeholder, entry.source_path.as_ref())
+        .map_err(|error| error.to_string())?;
+    Ok(entry)
+}
+
+fn parse_entry_unvalidated(input: NativeFileEntry) -> Result<VersionedEntry, String> {
     let (path, placeholder, source_path) = input.into_parts();
     let components = parse_virtual_path(path.as_os_str(), false)
         .map_err(|detail| format!("invalid versioned projected path {}: {detail}", path.display()))?;
-    io::validate_source(&path, &placeholder, source_path.as_ref()).map_err(|error| error.to_string())?;
     let name = components.last().expect("non-root projected path").clone();
     Ok(VersionedEntry {
         path: components.iter().collect(),
@@ -430,94 +454,4 @@ fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        namespace::EntryMetadata,
-        windows::PlaceholderVersion,
-    };
-
-    fn version(byte: u8) -> PlaceholderVersion {
-        PlaceholderVersion::new([byte; 128], [byte.wrapping_add(1); 128])
-    }
-
-    fn directory(path: &str) -> NativeFileEntry {
-        NativeFileEntry::new(
-            path,
-            PlaceholderInfo::new(
-                EntryMetadata::new(EntryKind::Directory, 0, 0, 0, 0, 0, 0)
-                    .expect("metadata"),
-                version(1),
-            ),
-            None,
-        )
-    }
-
-    #[test]
-    fn delta_advances_only_from_the_current_generation() {
-        let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")])
-            .expect("backing");
-        backing
-            .apply_delta(NativeVersionedFileDelta {
-                base_generation: "g1".to_owned(),
-                generation: "g2".to_owned(),
-                changes: vec![NativeVersionedFileChange::new(
-                    "src\\nested",
-                    Some(directory("src\\nested")),
-                )],
-            })
-            .expect("delta");
-        assert_eq!(backing.generation(), "g2");
-
-        let stale = backing.apply_delta(NativeVersionedFileDelta {
-            base_generation: "g1".to_owned(),
-            generation: "g3".to_owned(),
-            changes: Vec::new(),
-        });
-        assert!(stale.is_err());
-        assert_eq!(backing.generation(), "g2");
-    }
-
-    #[test]
-    fn build_accepts_parent_casing_through_projfs_name_comparison() {
-        let backing = NativeVersionedFileBacking::build(
-            "g1".to_owned(),
-            [directory("Src"), directory("src\\nested")],
-        )
-        .expect("backing");
-        let snapshot = backing.current();
-        assert!(snapshot.resolve_request(OsStr::new("SRC\\NESTED")).expect("lookup").is_some());
-    }
-
-    #[test]
-    fn delta_rejects_case_insensitive_duplicate_paths() {
-        let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")])
-            .expect("backing");
-        let result = backing.apply_delta(NativeVersionedFileDelta {
-            base_generation: "g1".to_owned(),
-            generation: "g2".to_owned(),
-            changes: vec![
-                NativeVersionedFileChange::new("src\\A", Some(directory("src\\A"))),
-                NativeVersionedFileChange::new("SRC\\a", Some(directory("SRC\\a"))),
-            ],
-        });
-        assert!(result.is_err());
-        assert_eq!(backing.generation(), "g1");
-    }
-
-    #[test]
-    fn delta_rejects_non_empty_directory_deletion() {
-        let backing = NativeVersionedFileBacking::build(
-            "g1".to_owned(),
-            [directory("src"), directory("src\\nested")],
-        )
-        .expect("backing");
-        let result = backing.apply_delta(NativeVersionedFileDelta {
-            base_generation: "g1".to_owned(),
-            generation: "g2".to_owned(),
-            changes: vec![NativeVersionedFileChange::new("src", None)],
-        });
-        assert!(result.is_err());
-        assert_eq!(backing.generation(), "g1");
-    }
-}
+mod tests;
