@@ -1,0 +1,157 @@
+use std::{
+    fs,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use super::*;
+use crate::{
+    namespace::EntryMetadata,
+    windows::PlaceholderVersion,
+};
+
+fn version(byte: u8) -> PlaceholderVersion {
+    PlaceholderVersion::new([byte; 128], [byte.wrapping_add(1); 128])
+}
+
+fn directory(path: &str) -> NativeFileEntry {
+    NativeFileEntry::new(
+        path,
+        PlaceholderInfo::new(
+            EntryMetadata::new(EntryKind::Directory, 0, 0, 0, 0, 0, 0)
+                .expect("metadata"),
+            version(1),
+        ),
+        None,
+    )
+}
+
+fn file(path: &str, source_path: PathBuf, size: u64) -> NativeFileEntry {
+    NativeFileEntry::new(
+        path,
+        PlaceholderInfo::new(
+            EntryMetadata::new(EntryKind::File, size, 0, 0, 0, 0, 0).expect("metadata"),
+            version(2),
+        ),
+        Some(source_path),
+    )
+}
+
+fn temp_file(bytes: &[u8]) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "projfs-versioned-file-backing-{}-{nonce}.bin",
+        std::process::id()
+    ));
+    fs::write(&path, bytes).expect("write temp file");
+    path
+}
+
+#[test]
+fn delta_advances_only_from_the_current_generation() {
+    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")])
+        .expect("backing");
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".to_owned(),
+            generation: "g2".to_owned(),
+            changes: vec![NativeVersionedFileChange::new(
+                "src\\nested",
+                Some(directory("src\\nested")),
+            )],
+        })
+        .expect("delta");
+    assert_eq!(backing.generation(), "g2");
+
+    let stale = backing.apply_delta(NativeVersionedFileDelta {
+        base_generation: "g1".to_owned(),
+        generation: "g3".to_owned(),
+        changes: Vec::new(),
+    });
+    assert!(stale.is_err());
+    assert_eq!(backing.generation(), "g2");
+}
+
+#[test]
+fn build_accepts_parent_casing_through_projfs_name_comparison() {
+    let backing = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [directory("Src"), directory("src\\nested")],
+    )
+    .expect("backing");
+    let snapshot = backing.current();
+    assert!(snapshot.resolve_request(OsStr::new("SRC\\NESTED")).expect("lookup").is_some());
+}
+
+#[test]
+fn delta_rejects_case_insensitive_duplicate_paths() {
+    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")])
+        .expect("backing");
+    let result = backing.apply_delta(NativeVersionedFileDelta {
+        base_generation: "g1".to_owned(),
+        generation: "g2".to_owned(),
+        changes: vec![
+            NativeVersionedFileChange::new("src\\A", Some(directory("src\\A"))),
+            NativeVersionedFileChange::new("SRC\\a", Some(directory("SRC\\a"))),
+        ],
+    });
+    assert!(result.is_err());
+    assert_eq!(backing.generation(), "g1");
+}
+
+#[test]
+fn delta_rejects_non_empty_directory_deletion() {
+    let backing = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [directory("src"), directory("src\\nested")],
+    )
+    .expect("backing");
+    let result = backing.apply_delta(NativeVersionedFileDelta {
+        base_generation: "g1".to_owned(),
+        generation: "g2".to_owned(),
+        changes: vec![NativeVersionedFileChange::new("src", None)],
+    });
+    assert!(result.is_err());
+    assert_eq!(backing.generation(), "g1");
+}
+
+#[test]
+fn build_validates_shared_source_size_for_each_projected_entry() {
+    let source = temp_file(b"abc");
+    let result = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [
+            file("first.bin", source.clone(), 3),
+            file("second.bin", source.clone(), 4),
+        ],
+    );
+    let error = match result {
+        Ok(_) => panic!("second projected size must still be validated"),
+        Err(error) => error,
+    };
+    assert!(error.contains("second.bin"));
+    assert!(error.contains("has size 3, expected 4"));
+    fs::remove_file(source).expect("remove temp file");
+}
+
+#[test]
+fn build_preserves_earlier_source_error_before_later_path_error() {
+    let source = temp_file(b"abc");
+    let result = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [
+            file("first.bin", source.clone(), 4),
+            directory("..\\invalid"),
+        ],
+    );
+    let error = match result {
+        Ok(_) => panic!("earlier source validation must win"),
+        Err(error) => error,
+    };
+    assert!(error.contains("first.bin"));
+    assert!(error.contains("has size 3, expected 4"));
+    fs::remove_file(source).expect("remove temp file");
+}
+
