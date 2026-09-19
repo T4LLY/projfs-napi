@@ -79,6 +79,7 @@ export type NativeDiagnosticStage =
   | "NativeCallbackEntered"
   | "NativeCallbackReturned"
   | "ProviderRuntimeEntered"
+  | "EnumerationSessionFilled"
   | "BackingDispatchPending"
   | "BackingDispatchCompleted"
   | "NotificationRuntimeEntered"
