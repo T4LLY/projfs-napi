@@ -118,6 +118,114 @@ fn delta_rejects_non_empty_directory_deletion() {
 }
 
 #[test]
+fn delta_batches_wide_sibling_mutations_without_changing_namespace_semantics() {
+    let mut initial = vec![directory("root")];
+    for index in 0..256 {
+        initial.push(directory(&format!("root\\old-{index:03}")));
+    }
+    let backing = NativeVersionedFileBacking::build("g1".to_owned(), initial).expect("backing");
+
+    let mut changes = Vec::new();
+    for index in 0..256 {
+        changes.push(NativeVersionedFileChange::new(
+            format!("root\\old-{index:03}"),
+            None,
+        ));
+        changes.push(NativeVersionedFileChange::new(
+            format!("root\\new-{index:03}"),
+            Some(directory(&format!("root\\new-{index:03}"))),
+        ));
+    }
+
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".to_owned(),
+            generation: "g2".to_owned(),
+            changes,
+        })
+        .expect("delta");
+
+    let snapshot = backing.current();
+    assert!(snapshot
+        .resolve_request(OsStr::new("root\\old-000"))
+        .expect("old lookup")
+        .is_none());
+    assert!(snapshot
+        .resolve_request(OsStr::new("root\\new-000"))
+        .expect("new lookup")
+        .is_some());
+    assert!(snapshot
+        .resolve_request(OsStr::new("root\\new-255"))
+        .expect("new lookup")
+        .is_some());
+    assert_eq!(
+        snapshot
+            .namespace_children(OsStr::new("root"))
+            .expect("children")
+            .len(),
+        256,
+    );
+}
+
+#[test]
+fn delta_preserves_depth_order_when_batching_parent_updates() {
+    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("root")])
+        .expect("backing");
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".to_owned(),
+            generation: "g2".to_owned(),
+            changes: vec![
+                NativeVersionedFileChange::new(
+                    "root\\parent",
+                    Some(directory("root\\parent")),
+                ),
+                NativeVersionedFileChange::new(
+                    "root\\parent\\child",
+                    Some(directory("root\\parent\\child")),
+                ),
+                NativeVersionedFileChange::new(
+                    "root\\sibling",
+                    Some(directory("root\\sibling")),
+                ),
+            ],
+        })
+        .expect("add nested delta");
+
+    let snapshot = backing.current();
+    assert!(snapshot
+        .resolve_request(OsStr::new("root\\parent\\child"))
+        .expect("nested lookup")
+        .is_some());
+
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g2".to_owned(),
+            generation: "g3".to_owned(),
+            changes: vec![
+                NativeVersionedFileChange::new("root\\parent", None),
+                NativeVersionedFileChange::new("root\\parent\\child", None),
+                NativeVersionedFileChange::new("root\\sibling", None),
+            ],
+        })
+        .expect("delete nested delta");
+
+    let snapshot = backing.current();
+    assert!(snapshot
+        .resolve_request(OsStr::new("root\\parent"))
+        .expect("parent lookup")
+        .is_none());
+    assert!(snapshot
+        .resolve_request(OsStr::new("root\\sibling"))
+        .expect("sibling lookup")
+        .is_none());
+    assert!(snapshot
+        .namespace_children(OsStr::new("root"))
+        .expect("children")
+        .is_empty());
+}
+
+#[test]
 fn build_validates_shared_source_size_for_each_projected_entry() {
     let source = temp_file(b"abc");
     let result = NativeVersionedFileBacking::build(

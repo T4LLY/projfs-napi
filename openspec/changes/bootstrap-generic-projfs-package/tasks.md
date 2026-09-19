@@ -67,3 +67,5 @@
 
 - [x] 9.1 Remove the reverse Windows-to-diagnostics dependency through a provider-owned native observation adapter and contain observer/diagnostic panics at the best-effort boundary.
 - [x] 9.2 Centralize paired command/request-index retirement and add regression coverage for invalid pending transitions and provider-owned hydration admission progression.
+- [x] 9.5 Batch versioned-delta sibling-list reconstruction by effective parent while preserving depth ordering, ProjectedFSLib comparison semantics, and generation atomicity.
+1e32443 (refactor: batch versioned delta parent updates)
