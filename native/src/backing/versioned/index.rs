@@ -1,4 +1,10 @@
-use std::{cmp::Ordering, ffi::{OsStr, OsString}, path::{Path, PathBuf}, sync::Arc};
+use std::{
+    cmp::Ordering,
+    collections::HashSet,
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use im::HashMap;
 
@@ -55,22 +61,38 @@ pub(super) fn path_depth(path: &Path) -> usize {
     path.components().count()
 }
 
-pub(super) fn update_parent_children(
+pub(super) fn update_parent_children_batch(
     children: &mut HashMap<PathBuf, Arc<Vec<Arc<VersionedEntry>>>>,
-    path: &Path,
-    replacement: Option<Arc<VersionedEntry>>,
+    parent: &Path,
+    changes: Vec<(PathBuf, Option<Arc<VersionedEntry>>)>,
 ) -> Result<(), String> {
-    let parent = parent_path(path);
-    let mut next = children.get(&parent).map(|items| items.as_ref().clone()).unwrap_or_default();
-    next.retain(|entry| entry.path != path);
-    if let Some(entry) = replacement {
-        next.push(entry);
+    if changes.is_empty() {
+        return Ok(());
     }
-    sort_children(&mut next)?;
+
+    let mut changed_paths = HashSet::with_capacity(changes.len());
+    let mut replacements = Vec::new();
+    for (path, replacement) in changes {
+        changed_paths.insert(path);
+        if let Some(entry) = replacement {
+            replacements.push(entry);
+        }
+    }
+
+    let mut next = children
+        .get(parent)
+        .map(|items| items.as_ref().clone())
+        .unwrap_or_default();
+    next.retain(|entry| !changed_paths.contains(&entry.path));
+    if !replacements.is_empty() {
+        next.extend(replacements);
+        sort_children(&mut next)?;
+    }
+
     if next.is_empty() {
-        children.remove(&parent);
+        children.remove(parent);
     } else {
-        children.insert(parent, Arc::new(next));
+        children.insert(parent.to_path_buf(), Arc::new(next));
     }
     Ok(())
 }

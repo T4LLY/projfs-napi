@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::HashSet,
+    collections::{HashMap as StdHashMap, HashSet},
     ffi::{OsStr, OsString},
     path::PathBuf,
     sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
@@ -9,7 +9,10 @@ use std::{
 use im::HashMap;
 
 mod index;
-use index::{normalize_declared_path, parent_path, path_depth, resolve_components, resolve_path, sort_children, update_parent_children, validate_unique_paths};
+use index::{
+    normalize_declared_path, parent_path, path_depth, resolve_components, resolve_path,
+    sort_children, update_parent_children_batch, validate_unique_paths,
+};
 
 use crate::{
     namespace::{EntryKind, NamespaceEntry, PlaceholderInfo},
@@ -286,70 +289,148 @@ impl VersionedFileSnapshot {
         let mut entries = self.entries.clone();
         let mut children = self.children.clone();
 
-        for change in deletes {
-            let Change::Delete(path) = change else { unreachable!() };
-            let Some(existing) = resolve_path(&children, path.as_os_str())? else {
-                return Err(format!("versioned file delete target is missing: {}", path.display()));
+        let mut cursor = 0;
+        while cursor < deletes.len() {
+            let depth = match &deletes[cursor] {
+                Change::Delete(path) => path_depth(path),
+                Change::Upsert(_, _) => unreachable!(),
             };
-            let path = existing.path.clone();
-            if existing.placeholder.metadata().kind() == EntryKind::Directory
-                && children.get(&path).is_some_and(|items| !items.is_empty())
-            {
-                return Err(format!(
-                    "versioned projected directory delete still has children: {}",
-                    path.display(),
-                ));
-            }
-            entries.remove(&path);
-            children.remove(&path);
-            update_parent_children(&mut children, &path, None)?;
-        }
-
-        for change in upserts {
-            let Change::Upsert(path, entry) = change else { unreachable!() };
-            let declared_parent = parent_path(&path);
-            let parent = if declared_parent.as_os_str().is_empty() {
-                PathBuf::new()
-            } else {
-                let parent_entry = resolve_path(&children, declared_parent.as_os_str())?
-                    .ok_or_else(|| format!(
-                        "versioned projected parent is missing: {}",
-                        declared_parent.display(),
-                    ))?;
-                if parent_entry.placeholder.metadata().kind() != EntryKind::Directory
-                    || parent_entry.placeholder.extended_info().is_some()
-                {
-                    return Err(format!(
-                        "versioned projected parent is not an ordinary directory: {}",
-                        parent_entry.path.display(),
-                    ));
+            let mut end = cursor + 1;
+            while end < deletes.len()
+                && match &deletes[end] {
+                    Change::Delete(path) => path_depth(path) == depth,
+                    Change::Upsert(_, _) => unreachable!(),
                 }
-                parent_entry.path.clone()
-            };
-            let existing = resolve_path(&children, path.as_os_str())?;
-            let effective_path = existing
-                .as_ref()
-                .map(|existing| existing.path.clone())
-                .unwrap_or_else(|| parent.join(&entry.name));
-            if let Some(existing) = existing {
+            {
+                end += 1;
+            }
+
+            let mut parent_batches: Vec<(PathBuf, Vec<(PathBuf, Option<Arc<VersionedEntry>>)>)> =
+                Vec::new();
+            let mut batch_indices = StdHashMap::new();
+            for change in &deletes[cursor..end] {
+                let Change::Delete(path) = change else { unreachable!() };
+                let Some(existing) = resolve_path(&children, path.as_os_str())? else {
+                    return Err(format!(
+                        "versioned file delete target is missing: {}",
+                        path.display()
+                    ));
+                };
+                let effective_path = existing.path.clone();
                 if existing.placeholder.metadata().kind() == EntryKind::Directory
-                    && entry.placeholder.metadata().kind() != EntryKind::Directory
-                    && children.get(&effective_path).is_some_and(|items| !items.is_empty())
+                    && children
+                        .get(&effective_path)
+                        .is_some_and(|items| !items.is_empty())
                 {
                     return Err(format!(
-                        "versioned projected directory replacement still has children: {}",
+                        "versioned projected directory delete still has children: {}",
                         effective_path.display(),
                     ));
                 }
+
+                entries.remove(&effective_path);
+                children.remove(&effective_path);
+                let parent = parent_path(&effective_path);
+                let batch_index = *batch_indices.entry(parent.clone()).or_insert_with(|| {
+                    let index = parent_batches.len();
+                    parent_batches.push((parent, Vec::new()));
+                    index
+                });
+                parent_batches[batch_index]
+                    .1
+                    .push((effective_path, None));
             }
-            let entry = Arc::new(VersionedEntry {
-                path: effective_path.clone(),
-                name: effective_path.file_name().expect("non-root projected path").to_os_string(),
-                placeholder: entry.placeholder.clone(),
-                source_path: entry.source_path.clone(),
-            });
-            entries.insert(effective_path.clone(), entry.clone());
-            update_parent_children(&mut children, &effective_path, Some(entry))?;
+
+            for (parent, changes) in parent_batches {
+                update_parent_children_batch(&mut children, &parent, changes)?;
+            }
+            cursor = end;
+        }
+
+        let mut cursor = 0;
+        while cursor < upserts.len() {
+            let depth = match &upserts[cursor] {
+                Change::Upsert(path, _) => path_depth(path),
+                Change::Delete(_) => unreachable!(),
+            };
+            let mut end = cursor + 1;
+            while end < upserts.len()
+                && match &upserts[end] {
+                    Change::Upsert(path, _) => path_depth(path) == depth,
+                    Change::Delete(_) => unreachable!(),
+                }
+            {
+                end += 1;
+            }
+
+            let mut parent_batches: Vec<(PathBuf, Vec<(PathBuf, Option<Arc<VersionedEntry>>)>)> =
+                Vec::new();
+            let mut batch_indices = StdHashMap::new();
+            for change in &upserts[cursor..end] {
+                let Change::Upsert(path, entry) = change else { unreachable!() };
+                let declared_parent = parent_path(path);
+                let parent = if declared_parent.as_os_str().is_empty() {
+                    PathBuf::new()
+                } else {
+                    let parent_entry = resolve_path(&children, declared_parent.as_os_str())?
+                        .ok_or_else(|| {
+                            format!(
+                                "versioned projected parent is missing: {}",
+                                declared_parent.display(),
+                            )
+                        })?;
+                    if parent_entry.placeholder.metadata().kind() != EntryKind::Directory
+                        || parent_entry.placeholder.extended_info().is_some()
+                    {
+                        return Err(format!(
+                            "versioned projected parent is not an ordinary directory: {}",
+                            parent_entry.path.display(),
+                        ));
+                    }
+                    parent_entry.path.clone()
+                };
+                let existing = resolve_path(&children, path.as_os_str())?;
+                let effective_path = existing
+                    .as_ref()
+                    .map(|existing| existing.path.clone())
+                    .unwrap_or_else(|| parent.join(&entry.name));
+                if let Some(existing) = existing {
+                    if existing.placeholder.metadata().kind() == EntryKind::Directory
+                        && entry.placeholder.metadata().kind() != EntryKind::Directory
+                        && children
+                            .get(&effective_path)
+                            .is_some_and(|items| !items.is_empty())
+                    {
+                        return Err(format!(
+                            "versioned projected directory replacement still has children: {}",
+                            effective_path.display(),
+                        ));
+                    }
+                }
+                let entry = Arc::new(VersionedEntry {
+                    path: effective_path.clone(),
+                    name: effective_path
+                        .file_name()
+                        .expect("non-root projected path")
+                        .to_os_string(),
+                    placeholder: entry.placeholder.clone(),
+                    source_path: entry.source_path.clone(),
+                });
+                entries.insert(effective_path.clone(), entry.clone());
+                let batch_index = *batch_indices.entry(parent.clone()).or_insert_with(|| {
+                    let index = parent_batches.len();
+                    parent_batches.push((parent, Vec::new()));
+                    index
+                });
+                parent_batches[batch_index]
+                    .1
+                    .push((effective_path, Some(entry)));
+            }
+
+            for (parent, changes) in parent_batches {
+                update_parent_children_batch(&mut children, &parent, changes)?;
+            }
+            cursor = end;
         }
 
         Ok(Self {
