@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
-    fs::File,
-    os::windows::fs::FileExt,
+    fs::{File, OpenOptions},
+    os::windows::fs::{FileExt, OpenOptionsExt},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
@@ -499,8 +499,16 @@ fn observe_sources(source_paths: &[PathBuf]) -> Vec<Result<SourceObservation, St
     })
 }
 
+fn open_source_metadata(source_path: &Path) -> std::io::Result<File> {
+    // Construction only needs a stable handle for metadata. Requesting
+    // dwDesiredAccess=0 avoids file-data read access while preserving
+    // handle-based Windows path/reparse resolution. Hydration still opens
+    // the source for actual data reads in `read_source`.
+    OpenOptions::new().access_mode(0).open(source_path)
+}
+
 fn observe_source(source_path: &Path) -> Result<SourceObservation, String> {
-    let file = File::open(source_path).map_err(|error| error.to_string())?;
+    let file = open_source_metadata(source_path).map_err(|error| error.to_string())?;
     let metadata = file.metadata().map_err(|error| error.to_string())?;
     Ok(SourceObservation {
         is_file: metadata.is_file(),
