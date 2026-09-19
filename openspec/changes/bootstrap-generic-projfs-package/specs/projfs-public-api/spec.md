@@ -241,6 +241,12 @@ The public `Provider` SHALL expose negative-path-cache invalidation whenever pro
 - **WHEN** the public notification handler throws or its promise rejects
 - **THEN** the pending ProjectedFSLib notification SHALL be completed with `E_FAIL` rather than remaining indefinitely pending
 
+#### Scenario: Consumer inspects notification observation failures
+
+- **WHEN** native notification delivery cannot enqueue the owned event to JavaScript, request-id allocation fails, or the public notification handler throws/rejects or returns an invalid response
+- **THEN** `Provider.getNotificationObservationFailureCount()` SHALL expose a monotonic counter that advances for that failed observation
+- **AND** a handler that intentionally returns a failing HRESULT SHALL NOT increment the counter because the observation itself completed successfully
+
 ### Requirement: On-disk ProjFS state inspection is asynchronous and context-free
 
 The public API SHALL expose `getOnDiskFileState(path)` as an asynchronous package operation taking the full filesystem path required by `PrjGetOnDiskFileState`. The operation SHALL NOT require a `Provider` handle solely to call an SDK function that has no virtualization-context parameter. The blocking native query SHALL execute outside both the JavaScript event loop and the shared libuv worker pool so provider callbacks can use either without being starved by the state query itself.

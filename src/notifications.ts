@@ -67,6 +67,7 @@ export interface NotificationOptions {
 export interface PreparedNotificationRegistration {
   readonly handler: NativeNotificationHandlerHandle;
   readonly mappings: NativeNotificationMapping[];
+  readonly observationFailureCount: () => bigint;
   readonly releaseEventLoop: () => void;
 }
 
@@ -116,13 +117,16 @@ export function prepareNotificationRegistration(
   const mappings = Array.from(options.mappings ?? [], toNativeMapping);
   const binding = loadNativeBinding();
   let nativeRef: WeakRef<NativeNotificationHandlerHandle> | undefined;
+  let handlerFailureCount = 0n;
+  const recordHandlerFailure = () => { handlerFailureCount += 1n; };
   const native = new binding.NativeNotificationHandler((request) => {
-    settleNotification(request, options.handler, () => nativeRef?.deref());
+    settleNotification(request, options.handler, () => nativeRef?.deref(), recordHandlerFailure);
   });
   nativeRef = new WeakRef(native);
   return {
     handler: native,
     mappings,
+    observationFailureCount: () => native.observationFailureCount() + handlerFailureCount,
     releaseEventLoop: () => native.releaseEventLoop(),
   };
 }
@@ -131,12 +135,16 @@ function settleNotification(
   request: NativeNotificationRequest,
   handler: NotificationHandler,
   getNative: () => NativeNotificationHandlerHandle | undefined,
+  recordHandlerFailure: () => void,
 ): void {
   void Promise.resolve()
     .then(() => handler(fromNativeNotification(request)))
     .then(
-      (response) => completeNotification(request.requestId, response, getNative),
-      () => completeNative(request.requestId, failureResponse(), getNative),
+      (response) => completeNotification(request.requestId, response, getNative, recordHandlerFailure),
+      () => {
+        recordHandlerFailure();
+        completeNative(request.requestId, failureResponse(), getNative);
+      },
     );
 }
 
@@ -144,11 +152,13 @@ function completeNotification(
   requestId: bigint,
   response: void | NotificationResponse,
   getNative: () => NativeNotificationHandlerHandle | undefined,
+  recordHandlerFailure: () => void,
 ): void {
   let nativeResponse: NativeNotificationHandlerResponse;
   try {
     nativeResponse = toNativeResponse(response);
   } catch {
+    recordHandlerFailure();
     nativeResponse = failureResponse();
   }
   completeNative(requestId, nativeResponse, getNative);

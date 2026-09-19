@@ -81,6 +81,8 @@ export interface VirtualizationInstanceInfo {
 }
 
 export interface Provider {
+  /** Monotonic count of notification observations that failed before domain handling completed. */
+  getNotificationObservationFailureCount(): bigint;
   /** Purge the ProjFS negative-path cache and return the number of removed entries. */
   clearNegativePathCache(): number;
   /** Return the identifier and write alignment of the running virtualization instance. */
@@ -103,16 +105,23 @@ class ProviderImpl implements Provider {
   #native: NativeProviderHandle | undefined;
   #retained: object | undefined;
   #releaseEventLoop: (() => void) | undefined;
+  readonly #notificationObservationFailureCount: () => bigint;
   #closing: Promise<void> | undefined;
 
   constructor(
     native: NativeProviderHandle,
     retained: object,
     releaseEventLoop: () => void,
+    notificationObservationFailureCount: () => bigint,
   ) {
     this.#native = native;
     this.#retained = retained;
     this.#releaseEventLoop = releaseEventLoop;
+    this.#notificationObservationFailureCount = notificationObservationFailureCount;
+  }
+
+  getNotificationObservationFailureCount(): bigint {
+    return this.#notificationObservationFailureCount();
   }
 
   clearNegativePathCache(): number {
@@ -251,6 +260,7 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
           }
         }
       },
+      () => notifications?.observationFailureCount() ?? 0n,
     );
   } catch (error) {
     try {

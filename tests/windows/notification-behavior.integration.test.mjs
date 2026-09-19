@@ -101,10 +101,12 @@ test("rejected notification handler vetoes the operation without destabilizing t
       },
     });
 
+    assert.equal(provider.getNotificationObservationFailureCount(), 0n);
     const path = join(current.root, "reject.txt");
     await runNotificationClient("create", path);
     await assert.rejects(runNotificationClient("unlink", path));
     assert.equal((await stat(path)).isFile(), true);
+    assert.equal(provider.getNotificationObservationFailureCount(), 1n);
     assert.ok(provider.getInstanceInfo().writeAlignment > 0);
   } finally {
     await provider?.close();

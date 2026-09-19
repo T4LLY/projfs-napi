@@ -368,6 +368,7 @@ test("real ProjFS notifications route asynchronous completion and pre-operation 
       ).length >= 2,
       () => diagnostics.message("ProjFS did not deliver the allowed PRE_DELETE retry"),
     );
+    assert.equal(provider.getNotificationObservationFailureCount(), 0n);
   } finally {
     await provider?.close();
     await current.cleanup();
