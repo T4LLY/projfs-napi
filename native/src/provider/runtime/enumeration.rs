@@ -105,12 +105,44 @@ impl EnumerationRuntime {
             Ok(path) => path,
             Err(error) => return error,
         };
+        let flags = data.flags();
+        let search_expression = search_expression.and_then(SearchExpression::to_os_string);
+        match self.enumerations.fill_captured(
+            enumeration_id,
+            flags,
+            search_expression.clone(),
+            buffer,
+        ) {
+            Err(_) => return HResult::from_win32(ERROR_INVALID_PARAMETER),
+            Ok(None) => {}
+            Ok(Some((entry_count, outcome))) => {
+                let hresult = outcome.hresult();
+                record_diagnostic(
+                    &self.diagnostics,
+                    DiagnosticEvent::new(
+                        DiagnosticStage::EnumerationSessionFilled,
+                        DiagnosticOperation::GetDirectoryEnumeration,
+                    )
+                    .with_command_id(data.command_id())
+                    .with_path(Some(path))
+                    .with_hresult(hresult.value())
+                    .with_item_count(entry_count)
+                    .with_callback_flags(flags)
+                    .with_search_expression(search_expression)
+                    .with_enumeration_fill(
+                        outcome.matched_item_count(),
+                        outcome.projected_item_count(),
+                        outcome.buffer_full(),
+                    ),
+                );
+                return hresult;
+            }
+        }
+
         let command = match self.register(data) {
             Ok(command) => command,
             Err(error) => return error,
         };
-        let flags = data.flags();
-        let search_expression = search_expression.and_then(SearchExpression::to_os_string);
         let request_id = command.request_id();
         let commands = self.commands.clone();
         let enumerations = self.enumerations.clone();

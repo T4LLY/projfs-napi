@@ -150,7 +150,7 @@ The public TypeScript API SHALL expose domain-neutral provider values and errors
 
 ### Requirement: Directory enumeration preserves ProjFS session semantics
 
-The native provider core SHALL maintain directory-enumeration state per ProjFS enumeration identifier, SHALL order names using ProjFS file-name collation, SHALL apply ProjFS search-expression matching, and SHALL resume enumeration without skipping the entry that did not fit in the previous directory-entry buffer.
+The native provider core SHALL maintain directory-enumeration state per ProjFS enumeration identifier, SHALL capture one sorted backing-entry snapshot when the first GET backing listing resolves successfully for that session, SHALL order names using ProjFS file-name collation, SHALL apply ProjFS search-expression matching, and SHALL resume enumeration from a session cursor without skipping the entry that did not fit in the previous directory-entry buffer. Continuation requests SHALL reuse the captured snapshot rather than re-dispatching directory enumeration to the backing source.
 
 #### Scenario: First enumeration request omits restart flag
 
@@ -166,6 +166,13 @@ The native provider core SHALL maintain directory-enumeration state per ProjFS e
 
 - **WHEN** a request carries `PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN`
 - **THEN** the provider SHALL reset the enumeration cursor and capture the new search expression before returning entries
+
+
+#### Scenario: Enumeration continuation reuses the session snapshot
+
+- **WHEN** a directory-enumeration session has already captured its first successful backing listing and ProjFS requests another buffer refill without ending the session
+- **THEN** the provider SHALL continue from the captured session cursor without issuing another directory-enumeration request to the backing source
+- **AND** a restart SHALL reset the cursor and recapture the search expression while retaining that same session snapshot
 
 #### Scenario: Directory-entry buffer fills after entries were emitted
 
@@ -396,7 +403,7 @@ The native provider SHALL expose optional domain-neutral diagnostic stage events
 #### Scenario: Directory enumeration is traced
 
 - **WHEN** an enabled diagnostic sink observes `PRJ_GET_DIRECTORY_ENUMERATION_CB`
-- **THEN** it SHALL be able to distinguish native callback entry/return, provider-runtime entry, backing pending/completion, callback flags, the callback search expression, the number of backing entries supplied and matched, the number written to the enumeration buffer, and whether that buffer reported insufficient capacity
+- **THEN** it SHALL be able to distinguish native callback entry/return, provider-runtime entry, backing pending/completion when backing data is first acquired, cached enumeration-session fills on continuation, callback flags, the callback search expression, the number of captured entries examined, the number matched, the number written to the enumeration buffer, and whether that buffer reported insufficient capacity
 
 #### Scenario: Asynchronous notification is traced
 

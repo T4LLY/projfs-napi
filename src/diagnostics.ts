@@ -13,6 +13,7 @@ export type DiagnosticStage =
   | "nativeCallbackEntered"
   | "nativeCallbackReturned"
   | "providerRuntimeEntered"
+  | "enumerationSessionFilled"
   | "backingDispatchPending"
   | "backingDispatchCompleted"
   | "notificationRuntimeEntered"
@@ -83,6 +84,7 @@ const stages: Record<NativeDiagnosticStage, DiagnosticStage> = {
   NativeCallbackEntered: "nativeCallbackEntered",
   NativeCallbackReturned: "nativeCallbackReturned",
   ProviderRuntimeEntered: "providerRuntimeEntered",
+  EnumerationSessionFilled: "enumerationSessionFilled",
   BackingDispatchPending: "backingDispatchPending",
   BackingDispatchCompleted: "backingDispatchCompleted",
   NotificationRuntimeEntered: "notificationRuntimeEntered",

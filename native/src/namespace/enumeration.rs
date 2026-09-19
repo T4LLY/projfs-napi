@@ -77,6 +77,29 @@ impl DirectoryEnumerations {
         Ok(())
     }
 
+    pub(crate) fn fill_captured(
+        &self,
+        enumeration_id: GuidValue,
+        flags: i32,
+        search_expression: Option<OsString>,
+        buffer: DirectoryEntryBufferHandle,
+    ) -> Result<Option<(u32, EnumerationFillOutcome)>, EnumerationError> {
+        let mut sessions = self.lock();
+        let Some(session) = sessions.get_mut(&enumeration_id.as_u128()) else {
+            return Err(EnumerationError::UnknownEnumeration);
+        };
+        if !session.has_entries() {
+            return Ok(None);
+        }
+
+        let entry_count = session.entry_count();
+        let mut sink = ProjFsEntrySink { buffer };
+        Ok(Some((
+            entry_count,
+            session.fill_captured(flags, search_expression, &mut sink),
+        )))
+    }
+
     pub(crate) fn fill(
         &self,
         enumeration_id: GuidValue,
@@ -89,7 +112,6 @@ impl DirectoryEnumerations {
         let Some(session) = sessions.get_mut(&enumeration_id.as_u128()) else {
             return EnumerationFillOutcome::failed(HResult::from_win32(ERROR_INVALID_PARAMETER));
         };
-
         let mut sink = ProjFsEntrySink { buffer };
         session.fill(flags, search_expression, &entries, &mut sink)
     }
@@ -99,8 +121,8 @@ impl DirectoryEnumerations {
             Ok(guard) => guard,
             Err(poisoned) => {
                 // Enumeration sessions are disposable protocol state. A panic
-                // while one session is being advanced can leave its bookmark
-                // or captured search expression logically inconsistent even
+                // while one session is being advanced can leave its cursor,
+                // captured snapshot, or search expression logically inconsistent even
                 // though the HashMap itself remains memory-safe. Do not resume
                 // from that state: discard every in-flight session, clear the
                 // poison marker, and allow later START callbacks to establish
@@ -116,24 +138,50 @@ impl DirectoryEnumerations {
 }
 
 struct EnumerationSession {
-    search_expression: Option<OsString>,
-    search_captured: bool,
-    resume_after: Option<OsString>,
+    search: Option<CapturedSearch>,
+    next_index: usize,
     completed: bool,
     first_get: bool,
     entries: Option<Vec<NamespaceEntry>>,
 }
 
+#[derive(Clone, Debug)]
+enum CapturedSearch {
+    All,
+    Wildcard(OsString),
+    Exact(OsString),
+}
+
 impl EnumerationSession {
     fn new() -> Self {
         Self {
-            search_expression: None,
-            search_captured: false,
-            resume_after: None,
+            search: None,
+            next_index: 0,
             completed: false,
             first_get: true,
             entries: None,
         }
+    }
+
+    fn has_entries(&self) -> bool {
+        self.entries.is_some()
+    }
+
+    fn entry_count(&self) -> u32 {
+        self.entries
+            .as_ref()
+            .map(|entries| u32::try_from(entries.len()).unwrap_or(u32::MAX))
+            .unwrap_or(0)
+    }
+
+    fn capture_entries(&mut self, entries: &[NamespaceEntry]) -> Result<(), ProjectedFsError> {
+        if self.entries.is_some() {
+            return Ok(());
+        }
+        let mut captured = entries.to_vec();
+        sort_entries(&mut captured)?;
+        self.entries = Some(captured);
+        Ok(())
     }
 
     fn fill(
@@ -143,25 +191,38 @@ impl EnumerationSession {
         entries: &[NamespaceEntry],
         sink: &mut impl DirectoryEntrySink,
     ) -> EnumerationFillOutcome {
-        if self.entries.is_none() {
-            let mut captured = entries.to_vec();
-            if let Err(error) = sort_entries(&mut captured) {
-                return EnumerationFillOutcome::failed(native_error_hresult(error));
-            }
-            self.entries = Some(captured);
+        if let Err(error) = self.capture_entries(entries) {
+            return EnumerationFillOutcome::failed(native_error_hresult(error));
         }
-        let entries = self.entries.as_deref().unwrap_or(&[]);
-        let restart = self.first_get || flags & PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN != 0;
-        self.first_get = false;
+        self.fill_captured(flags, search_expression, sink)
+    }
 
-        if !self.search_captured || restart {
-            self.search_expression = search_expression;
-            self.search_captured = true;
+    fn fill_captured(
+        &mut self,
+        flags: i32,
+        search_expression: Option<OsString>,
+        sink: &mut impl DirectoryEntrySink,
+    ) -> EnumerationFillOutcome {
+        let restart = self.first_get || flags & PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN != 0;
+        let captured_search = if self.search.is_none() || restart {
+            match capture_search(search_expression) {
+                Ok(search) => Some(search),
+                Err(error) => {
+                    return EnumerationFillOutcome::failed(native_error_hresult(error));
+                }
+            }
+        } else {
+            None
+        };
+
+        if let Some(search) = captured_search {
+            self.search = Some(search);
         }
         if restart {
-            self.resume_after = None;
+            self.next_index = 0;
             self.completed = false;
         }
+        self.first_get = false;
         if self.completed {
             return EnumerationFillOutcome::completed(HResult::new(S_OK), 0, 0, false);
         }
@@ -169,21 +230,14 @@ impl EnumerationSession {
         let return_single = flags & PRJ_CB_DATA_FLAG_ENUM_RETURN_SINGLE_ENTRY != 0;
         let mut matched = 0u32;
         let mut added = 0u32;
+        let entries = self.entries.as_deref().unwrap_or(&[]);
+        let search = self.search.as_ref().expect("enumeration search captured");
 
-        for entry in entries {
-            match self.is_after_bookmark(entry.name()) {
-                Ok(false) => continue,
-                Err(error) => {
-                    return EnumerationFillOutcome::completed(
-                        native_error_hresult(error), matched, added, false,
-                    );
-                }
-                Ok(true) => {}
-            }
-
-            match self.matches(entry.name()) {
+        while self.next_index < entries.len() {
+            let entry = &entries[self.next_index];
+            match matches_search(search, entry.name()) {
                 Ok(false) => {
-                    self.resume_after = Some(entry.name().to_os_string());
+                    self.next_index += 1;
                     continue;
                 }
                 Err(error) => {
@@ -196,7 +250,7 @@ impl EnumerationSession {
 
             match sink.push(entry) {
                 Ok(DirectoryEntryFill::Added) => {
-                    self.resume_after = Some(entry.name().to_os_string());
+                    self.next_index += 1;
                     added = added.saturating_add(1);
                     if return_single {
                         return EnumerationFillOutcome::completed(
@@ -223,27 +277,27 @@ impl EnumerationSession {
         self.completed = true;
         EnumerationFillOutcome::completed(HResult::new(S_OK), matched, added, false)
     }
+}
 
-    fn is_after_bookmark(&self, name: &OsStr) -> Result<bool, ProjectedFsError> {
-        match self.resume_after.as_deref() {
-            Some(bookmark) => Ok(compare_file_names(name, bookmark)? == Ordering::Greater),
-            None => Ok(true),
-        }
+fn capture_search(search_expression: Option<OsString>) -> Result<CapturedSearch, ProjectedFsError> {
+    let Some(pattern) = search_expression else {
+        return Ok(CapturedSearch::All);
+    };
+    if pattern.is_empty() {
+        return Ok(CapturedSearch::All);
     }
+    if name_contains_wildcards(&pattern)? {
+        Ok(CapturedSearch::Wildcard(pattern))
+    } else {
+        Ok(CapturedSearch::Exact(pattern))
+    }
+}
 
-    fn matches(&self, name: &OsStr) -> Result<bool, ProjectedFsError> {
-        let Some(pattern) = self.search_expression.as_deref() else {
-            return Ok(true);
-        };
-        // Windows can surface an empty, non-NULL search expression for an
-        // ordinary unfiltered directory read. Treat it as the no-filter form
-        // so the provider does not compare every entry name against L"".
-        if pattern.is_empty() {
-            return Ok(true);
-        }
-        if name_contains_wildcards(pattern)? {
-            file_name_matches(name, pattern)
-        } else {
+fn matches_search(search: &CapturedSearch, name: &OsStr) -> Result<bool, ProjectedFsError> {
+    match search {
+        CapturedSearch::All => Ok(true),
+        CapturedSearch::Wildcard(pattern) => file_name_matches(name, pattern),
+        CapturedSearch::Exact(pattern) => {
             Ok(compare_file_names(name, pattern)? == Ordering::Equal)
         }
     }
@@ -297,226 +351,4 @@ pub(crate) enum EnumerationError {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{sync::Arc, thread};
-
-    use super::*;
-    use crate::namespace::entry::{EntryKind, EntryMetadata, NamespaceEntry};
-
-    struct FakeSink {
-        capacity: usize,
-        names: Vec<OsString>,
-    }
-
-    impl FakeSink {
-        fn with_capacity(capacity: usize) -> Self {
-            Self {
-                capacity,
-                names: Vec::new(),
-            }
-        }
-    }
-
-    impl DirectoryEntrySink for FakeSink {
-        fn push(
-            &mut self,
-            entry: &NamespaceEntry,
-        ) -> Result<DirectoryEntryFill, ProjectedFsError> {
-            if self.names.len() == self.capacity {
-                return Ok(DirectoryEntryFill::InsufficientBuffer);
-            }
-            self.names.push(entry.name().to_os_string());
-            Ok(DirectoryEntryFill::Added)
-        }
-    }
-
-    fn entries(names: &[&str]) -> Vec<NamespaceEntry> {
-        let metadata = EntryMetadata::new(EntryKind::File, 1, 0, 0, 0, 0, 0).expect("metadata");
-        let mut entries = names
-            .iter()
-            .map(|name| NamespaceEntry::new(*name, metadata).expect("entry"))
-            .collect::<Vec<_>>();
-        sort_entries(&mut entries).expect("sort");
-        entries
-    }
-
-    #[test]
-    fn enumeration_session_ids_have_explicit_start_and_end_ownership() {
-        let enumerations = DirectoryEnumerations::default();
-        let id = GuidValue::from_u128(0x11223344);
-
-        assert!(enumerations.start(id).is_ok());
-        assert!(matches!(
-            enumerations.start(id),
-            Err(EnumerationError::DuplicateEnumeration)
-        ));
-        assert!(enumerations.end(id).is_ok());
-        assert!(matches!(
-            enumerations.end(id),
-            Err(EnumerationError::UnknownEnumeration)
-        ));
-    }
-
-    #[test]
-    fn poisoned_session_state_is_discarded_before_enumeration_recovers() {
-        let enumerations = Arc::new(DirectoryEnumerations::default());
-        let stale_id = GuidValue::from_u128(0x1111);
-        enumerations.start(stale_id).expect("start stale session");
-
-        let poisoned = enumerations.clone();
-        let panic = thread::spawn(move || {
-            let _guard = poisoned.sessions.lock().expect("lock before poisoning");
-            panic!("poison enumeration sessions");
-        })
-        .join();
-        assert!(panic.is_err());
-
-        // The first post-poison access drops all possibly inconsistent session
-        // state. The stale id therefore cannot be resumed or ended as if it
-        // were still trustworthy.
-        assert!(matches!(
-            enumerations.end(stale_id),
-            Err(EnumerationError::UnknownEnumeration)
-        ));
-
-        // clear_poison() makes recovery one-shot: future sessions use the
-        // normal lock path and retain ordinary start/end ownership.
-        let fresh_id = GuidValue::from_u128(0x2222);
-        assert!(enumerations.start(fresh_id).is_ok());
-        assert!(enumerations.end(fresh_id).is_ok());
-        assert!(!enumerations.sessions.is_poisoned());
-    }
-
-    #[test]
-    fn first_get_restarts_even_without_restart_flag() {
-        let mut session = EnumerationSession::new();
-        session.resume_after = Some(OsString::from("z"));
-        let mut sink = FakeSink::with_capacity(8);
-        let result = session.fill(0, None, &entries(&["b", "a"]), &mut sink);
-        assert_eq!(result.hresult(), HResult::new(S_OK));
-        assert_eq!(sink.names.len(), 2);
-    }
-
-    #[test]
-    fn empty_search_expression_projects_all_entries() {
-        let mut session = EnumerationSession::new();
-        let current = entries(&["a.txt", "b.bin"]);
-        let mut sink = FakeSink::with_capacity(8);
-
-        let result = session.fill(0, Some(OsString::new()), &current, &mut sink);
-
-        assert_eq!(result.hresult(), HResult::new(S_OK));
-        assert_eq!(result.matched_item_count(), 2);
-        assert_eq!(result.projected_item_count(), 2);
-        assert_eq!(
-            sink.names,
-            vec![OsString::from("a.txt"), OsString::from("b.bin")]
-        );
-    }
-
-    #[test]
-    fn search_expression_is_captured_until_restart() {
-        let mut session = EnumerationSession::new();
-        let current = entries(&["a.txt", "b.bin", "c.txt"]);
-
-        let mut first = FakeSink::with_capacity(1);
-        assert_eq!(
-            session.fill(0, Some(OsString::from("*.txt")), &current, &mut first).hresult(),
-            HResult::new(S_OK)
-        );
-        assert_eq!(first.names, vec![OsString::from("a.txt")]);
-
-        let mut resumed = FakeSink::with_capacity(8);
-        assert_eq!(
-            session.fill(
-                0,
-                Some(OsString::from("*.bin")),
-                &current,
-                &mut resumed,
-            ).hresult(),
-            HResult::new(S_OK)
-        );
-        assert_eq!(resumed.names, vec![OsString::from("c.txt")]);
-
-        let mut restarted = FakeSink::with_capacity(8);
-        assert_eq!(
-            session.fill(
-                PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN,
-                Some(OsString::from("*.bin")),
-                &current,
-                &mut restarted,
-            ).hresult(),
-            HResult::new(S_OK)
-        );
-        assert_eq!(restarted.names, vec![OsString::from("b.bin")]);
-    }
-
-    #[test]
-    fn full_buffer_after_an_entry_returns_success_and_retries_current_entry() {
-        let mut session = EnumerationSession::new();
-        let current = entries(&["a", "b"]);
-
-        let mut first = FakeSink::with_capacity(1);
-        assert_eq!(
-            session.fill(0, None, &current, &mut first).hresult(),
-            HResult::new(S_OK)
-        );
-        assert_eq!(first.names, vec![OsString::from("a")]);
-
-        let mut second = FakeSink::with_capacity(1);
-        assert_eq!(
-            session.fill(0, None, &current, &mut second).hresult(),
-            HResult::new(S_OK)
-        );
-        assert_eq!(second.names, vec![OsString::from("b")]);
-    }
-
-    #[test]
-    fn full_buffer_before_first_entry_returns_insufficient_buffer() {
-        let mut session = EnumerationSession::new();
-        let current = entries(&["a"]);
-        let mut sink = FakeSink::with_capacity(0);
-        assert_eq!(
-            session.fill(0, None, &current, &mut sink).hresult(),
-            HResult::from_win32(ERROR_INSUFFICIENT_BUFFER)
-        );
-        assert!(session.resume_after.is_none());
-    }
-
-    #[test]
-    fn single_entry_flag_stops_after_one_added_entry() {
-        let mut session = EnumerationSession::new();
-        let current = entries(&["a", "b"]);
-
-        let mut first = FakeSink::with_capacity(8);
-        session.fill(
-            PRJ_CB_DATA_FLAG_ENUM_RETURN_SINGLE_ENTRY,
-            None,
-            &current,
-            &mut first,
-        );
-        assert_eq!(first.names.len(), 1);
-
-        let mut second = FakeSink::with_capacity(8);
-        session.fill(
-            PRJ_CB_DATA_FLAG_ENUM_RETURN_SINGLE_ENTRY,
-            None,
-            &current,
-            &mut second,
-        );
-        assert_eq!(second.names.len(), 1);
-        assert_ne!(first.names, second.names);
-    }
-
-    #[test]
-    fn continuation_keeps_the_first_retrieved_namespace_snapshot() {
-        let mut session = EnumerationSession::new();
-        let mut first = FakeSink::with_capacity(1);
-        session.fill(0, None, &entries(&["a", "c"]), &mut first);
-        assert_eq!(first.names, vec![OsString::from("a")]);
-
-        let mut second = FakeSink::with_capacity(8);
-        session.fill(0, None, &entries(&["a", "b", "c"]), &mut second);
-        assert_eq!(second.names, vec![OsString::from("c")]);
-    }
-}
+mod tests;

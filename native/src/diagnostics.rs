@@ -11,6 +11,7 @@ pub(crate) enum DiagnosticStage {
     NativeCallbackEntered,
     NativeCallbackReturned,
     ProviderRuntimeEntered,
+    EnumerationSessionFilled,
     BackingDispatchPending,
     BackingDispatchCompleted,
     NotificationRuntimeEntered,

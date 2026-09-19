@@ -299,17 +299,18 @@ No timeout is used to guess that an in-flight native access or completion is saf
 
 `native/src/namespace/entry.rs` owns the native domain-neutral directory-entry value used by the provider core. Entry names remain Windows `OsString` values so the native layer does not narrow NTFS/ProjFS names through UTF-8. Enumeration entries are child names rather than paths, so empty names, `.`/`..`, embedded NULs, and path separators are rejected before they reach ProjectedFSLib. Basic metadata retains every `PRJ_FILE_BASIC_INFO` field without exposing that raw Win32 structure outside `native/src/windows/`.
 
-`native/src/namespace/enumeration.rs` owns one state record per ProjFS enumeration GUID. A session owns only its captured search expression, ProjFS-order bookmark, and completion state. It does not freeze a backing-store snapshot. Each GET operation accepts the directory entries resolved for that request, sorts them with `PrjFileNameCompare`, and resumes strictly after the last fully considered name. How entries are resolved therefore remains outside this phase, allowing the later backing abstraction to supply either native-file or callback-backed data without changing enumeration correctness or imposing an unstated snapshot policy.
+`native/src/namespace/enumeration.rs` owns one state record per ProjFS enumeration GUID. The first GET whose backing listing resolves successfully captures one sorted backing-entry snapshot for that enumeration session together with the search-expression classification and a next-entry cursor. Continuation GETs fill directly from that captured snapshot and do not re-dispatch directory enumeration to the backing source; an explicit restart resets the cursor and recaptures only the search expression, not the directory snapshot. This follows the ProjectedFSLib enumeration-session model and avoids repeatedly cloning, sorting, and discarding a backing listing that the session would not adopt. The cursor is an index into the immutable captured ordering, so continuation work resumes at the next unconsumed entry instead of rescanning names from index zero against a bookmark. Native-file and callback-backed sources therefore share one stable per-session view while provider command ownership remains outside namespace state.
 
 Enumeration follows the ProjectedFSLib contract exactly:
 
 1. the first `GET_DIRECTORY_ENUMERATION` call is treated as a restart even if the restart flag is absent;
 2. the search expression is captured on that first call and ignored on continuation calls;
 3. an explicit restart clears the bookmark and captures the new search expression;
-4. matching uses `PrjFileNameMatch` and ordering uses `PrjFileNameCompare`;
-5. an entry that does not fit remains the next entry to retry;
-6. insufficient buffer before any entry is emitted returns `ERROR_INSUFFICIENT_BUFFER`, while insufficient buffer after one or more emitted entries returns `S_OK`;
-7. the single-entry flag is honored by returning after one successfully emitted entry.
+4. search-expression wildcard classification is captured once per first/restart request, matching uses `PrjFileNameMatch`, and ordering uses `PrjFileNameCompare`;
+5. continuation requests reuse the captured directory snapshot and advance an index cursor without another backing enumeration;
+6. an entry that does not fit remains the next entry to retry;
+7. insufficient buffer before any entry is emitted returns `ERROR_INSUFFICIENT_BUFFER`, while insufficient buffer after one or more emitted entries returns `S_OK`;
+8. the single-entry flag is honored by returning after one successfully emitted entry.
 
 `DirectoryEntryBufferHandle` remains a safe opaque wrapper in the Windows adapter. Only that adapter constructs `PRJ_FILE_BASIC_INFO` and calls `PrjFillDirEntryBuffer`; namespace code receives an `Added`/`InsufficientBuffer` result and never owns the native buffer. Extended directory information and symlink enumeration are intentionally left to the placeholder/extended-info phase rather than being partially implemented here.
 
