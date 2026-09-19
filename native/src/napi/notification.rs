@@ -238,10 +238,16 @@ impl NativeNotificationHandlerHandle {
         match response.into_core() {
             Ok(response) => self.inner.resolve(request_id, response),
             Err(error) => {
+                self.inner.record_observation_failure();
                 self.inner.complete_invalid(request_id);
                 Err(error)
             }
         }
+    }
+
+    #[napi]
+    pub fn observation_failure_count(&self) -> BigInt {
+        BigInt::from(self.inner.observation_failure_count.load(Ordering::Acquire))
     }
 }
 
@@ -260,6 +266,7 @@ impl NativeNotificationHandlerHandle {
 
 struct NapiNotificationHandler {
     next_request_id: AtomicU64,
+    observation_failure_count: AtomicU64,
     event_loop_released: AtomicBool,
     callback: Arc<NotificationCallback>,
     pending: Mutex<HashMap<u64, NotificationCompletion>>,
@@ -269,6 +276,7 @@ impl NapiNotificationHandler {
     fn new(callback: Arc<NotificationCallback>) -> Self {
         Self {
             next_request_id: AtomicU64::new(1),
+            observation_failure_count: AtomicU64::new(0),
             event_loop_released: AtomicBool::new(false),
             callback,
             pending: Mutex::new(HashMap::new()),
@@ -296,6 +304,14 @@ impl NapiNotificationHandler {
         Ok(())
     }
 
+    fn record_observation_failure(&self) {
+        let _ = self.observation_failure_count.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |current| current.checked_add(1),
+        );
+    }
+
     fn complete_invalid(&self, request_id: u64) {
         if let Some(completion) = remove_pending(&self.pending, request_id) {
             completion.complete(NotificationResponse::from_hresult(HResult::from_win32(
@@ -312,6 +328,7 @@ impl NotificationHandler for NapiNotificationHandler {
         completion: NotificationCompletion,
     ) -> NotificationDispatch {
         let Some(request_id) = self.allocate_request_id() else {
+            self.record_observation_failure();
             return NotificationDispatch::Complete(NotificationResponse::from_hresult(
                 HResult::new(E_FAIL),
             ));
@@ -323,6 +340,7 @@ impl NotificationHandler for NapiNotificationHandler {
             ThreadsafeFunctionCallMode::NonBlocking,
         );
         if status != Status::Ok {
+            self.record_observation_failure();
             let _ = remove_pending(&self.pending, request_id);
             let result = if status == Status::Closing {
                 HResult::from_win32(ERROR_OPERATION_ABORTED)

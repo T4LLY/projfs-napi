@@ -35,6 +35,7 @@ export type NativeFileBackingHandle = NativeFileBacking
 export declare class NativeNotificationHandler {
   constructor(callback: NotificationCallback)
   releaseEventLoop(): void
+  observationFailureCount(): bigint
   resolveNotification(requestId: bigint, response: NativeNotificationHandlerResponse): void
 }
 export type NativeNotificationHandlerHandle = NativeNotificationHandler

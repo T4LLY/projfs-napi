@@ -355,6 +355,12 @@ The native provider core SHALL represent every notification kind exposed by the 
 - **WHEN** ProjectedFSLib invokes the notification callback
 - **THEN** its command identifier SHALL enter the same cancellation and shutdown ownership tracking used by other provider callbacks before provider notification code runs
 
+#### Scenario: Native notification delivery fails before JavaScript handles the event
+
+- **WHEN** the package cannot allocate notification request ownership or enqueue the owned event through the N-API threadsafe function
+- **THEN** the generic notification bridge SHALL advance its observation-failure counter before completing the ProjectedFSLib notification with failure
+- **AND** consumers SHALL be able to detect that their previously accumulated notification coverage may be incomplete
+
 ### Requirement: Deferred directory enumeration uses extended completion
 
 When a callback-backed directory enumeration operation is deferred, the provider SHALL complete it with the original directory-entry buffer handle through the ProjectedFSLib enumeration extended-completion structure.

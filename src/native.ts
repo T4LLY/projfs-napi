@@ -130,6 +130,7 @@ export interface NativeNotificationHandlerResponse {
 
 export interface NativeNotificationHandlerHandle {
   releaseEventLoop(): void;
+  observationFailureCount(): bigint;
   resolveNotification(
     requestId: bigint,
     response: NativeNotificationHandlerResponse,
@@ -311,7 +312,7 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 14;
+const NATIVE_API_VERSION = 15;
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
