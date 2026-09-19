@@ -69,3 +69,4 @@
 - [x] 9.2 Centralize paired command/request-index retirement and add regression coverage for invalid pending transitions and provider-owned hydration admission progression.
 - [x] 9.5 Batch versioned-delta sibling-list reconstruction by effective parent while preserving depth ordering, ProjectedFSLib comparison semantics, and generation atomicity.
 - [x] 9.6 Reuse captured directory-enumeration session snapshots and index cursors across buffer refills without repeating backing dispatch or bookmark rescans.
+- [x] 9.9 Use metadata-only Windows handles for construction-time source validation while keeping hydration data reads unchanged.
