@@ -10,12 +10,20 @@ crate-type = ["cdylib"]
 
 [features]
 default = []
-perf-trace = ["dep:tracing", "napi/tracing", "napi-derive/tracing"]
+perf-trace = [
+  "dep:tracing",
+  "dep:tracing-chrome",
+  "dep:tracing-subscriber",
+  "napi/tracing",
+  "napi-derive/tracing",
+]
 
 [dependencies]
 napi = { version = "3.12", default-features = false, features = ["napi8"] }
 napi-derive = "3.6"
 tracing = { version = "0.1.44", default-features = false, features = ["std"], optional = true }
+tracing-chrome = { version = "0.7.2", optional = true }
+tracing-subscriber = { version = "0.3.23", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Keep the generated ProjectedFSLib binding surface stable. Updating this

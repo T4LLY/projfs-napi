@@ -554,7 +554,9 @@ Phase 3 restores observability rather than the removed hand-written duration acc
 
 Phase 4 extends the same `perf-trace` feature to `napi/tracing` and `napi-derive/tracing`. This enables napi-rs generated callback-wrapper events only in profiling builds, using the upstream `napi` tracing target rather than hand-written boundary timers or wrapper code. Normal builds keep both dependency features disabled, and the generated events do not change the exported N-API surface, callback behavior, diagnostics contract, or error handling.
 
-This phase intentionally does not install a tracing subscriber or write trace files. Phase 5 owns Chrome Trace export and Perfetto inspection, and Phase 6 verifies coverage against the removed profiling regions. No performance optimization is selected from these spans until that verification is complete.
+Phase 5 installs a `tracing-chrome` layer only in `perf-trace` builds. Module initialization registers the layer before JavaScript can call the exported provider API, includes span/event arguments, and writes `trace-<epoch-micros>.json` in the process working directory so the result can be loaded directly into Perfetto. File creation and subscriber-installation failures are profiling failures only and must not fail addon initialization or alter provider behavior. The trace guard is retained while Node-API environments using the addon are alive and is dropped from an environment cleanup hook when the last registered environment exits, which closes the Chrome Trace JSON rather than leaving an unterminated file. Normal builds do not include the exporter dependencies or install a tracing subscriber.
+
+Phase 6 verifies coverage against the removed profiling regions. No performance optimization is selected from these spans until that verification is complete.
 
 ## Risks / Trade-offs
 

@@ -19,6 +19,12 @@ mod types;
 #[cfg(windows)]
 mod versioned_file_backing;
 
+#[cfg(feature = "perf-trace")]
+#[napi(module_exports)]
+fn initialize_performance_trace(env: &::napi::Env) {
+    crate::perf_trace::initialize(env);
+}
+
 #[cfg(windows)]
 pub(crate) fn unref_threadsafe_function(
     env: &::napi::Env,
