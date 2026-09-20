@@ -205,6 +205,7 @@ pub(crate) fn start_provider(
     notifications: Option<NotificationRegistration>,
     diagnostics: Option<SharedDiagnosticSink>,
 ) -> ::napi::Result<NativeProviderHandle> {
+    let _provider_start = crate::perf_trace::perf_span!("provider-start").entered();
     let commands = Arc::new(CommandCoordinator::default());
     let runtime = Arc::new(ProviderRuntime::new(
         backing,

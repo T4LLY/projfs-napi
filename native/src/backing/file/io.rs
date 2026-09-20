@@ -379,6 +379,7 @@ pub(super) fn read_source(
 pub(in crate::backing) fn validate_sources<'a>(
     entries: impl IntoIterator<Item = (&'a Path, &'a PlaceholderInfo, Option<&'a PathBuf>)>,
 ) -> Result<(), NativeFileBackingBuildError> {
+    let _source_validation = crate::perf_trace::perf_span!("source-validation").entered();
     enum Validation {
         None,
         Error(NativeFileBackingBuildError),
@@ -483,10 +484,20 @@ fn observe_sources(source_paths: &[PathBuf]) -> Vec<Result<SourceObservation, St
     }
 
     let chunk_size = source_paths.len().div_ceil(workers);
+    #[cfg(feature = "perf-trace")]
+    let source_validation_span = tracing::Span::current();
     thread::scope(|scope| {
         let mut handles = Vec::with_capacity(workers);
         for chunk in source_paths.chunks(chunk_size) {
+            #[cfg(feature = "perf-trace")]
+            let worker_parent = source_validation_span.clone();
             handles.push(scope.spawn(move || {
+                #[cfg(feature = "perf-trace")]
+                let _worker_span = crate::perf_trace::perf_span!(
+                    parent: &worker_parent,
+                    "source-validation-worker"
+                )
+                .entered();
                 chunk.iter().map(|path| observe_source(path)).collect::<Vec<_>>()
             }));
         }
@@ -508,8 +519,14 @@ fn open_source_metadata(source_path: &Path) -> std::io::Result<File> {
 }
 
 fn observe_source(source_path: &Path) -> Result<SourceObservation, String> {
-    let file = open_source_metadata(source_path).map_err(|error| error.to_string())?;
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    let file = {
+        let _source_open = crate::perf_trace::perf_span!("source-open").entered();
+        open_source_metadata(source_path).map_err(|error| error.to_string())?
+    };
+    let metadata = {
+        let _source_metadata = crate::perf_trace::perf_span!("source-metadata").entered();
+        file.metadata().map_err(|error| error.to_string())?
+    };
     Ok(SourceObservation {
         is_file: metadata.is_file(),
         len: metadata.len(),

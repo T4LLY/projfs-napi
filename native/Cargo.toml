@@ -8,9 +8,14 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+default = []
+perf-trace = ["dep:tracing"]
+
 [dependencies]
 napi = { version = "3.12", default-features = false, features = ["napi8"] }
 napi-derive = "3.6"
+tracing = { version = "0.1.44", default-features = false, features = ["std"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Keep the generated ProjectedFSLib binding surface stable. Updating this

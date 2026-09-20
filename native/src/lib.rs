@@ -1,4 +1,5 @@
 mod napi;
+mod perf_trace;
 
 #[cfg(windows)]
 mod executor;

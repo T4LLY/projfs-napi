@@ -45,10 +45,19 @@ pub struct NativeVersionedFileBackingHandle {
 impl NativeVersionedFileBackingHandle {
     #[napi(constructor)]
     pub fn new(generation: String, entries: Vec<NativeVersionedFileBackingEntry>) -> ::napi::Result<Self> {
-        let entries = entries
-            .into_iter()
-            .map(into_core_entry)
-            .collect::<::napi::Result<Vec<_>>>()?;
+        let _backing_construction = crate::perf_trace::perf_span!(
+            "backing-construction",
+            entry_count = entries.len(),
+        )
+        .entered();
+        let entries = {
+            let _core_entry_conversion =
+                crate::perf_trace::perf_span!("core-entry-conversion").entered();
+            entries
+                .into_iter()
+                .map(into_core_entry)
+                .collect::<::napi::Result<Vec<_>>>()?
+        };
         let inner = NativeVersionedFileBacking::build(generation, entries)
             .map_err(::napi::Error::from_reason)?;
         Ok(Self { inner: Arc::new(inner) })

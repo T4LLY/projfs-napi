@@ -546,6 +546,14 @@ The command registry treats `commands` and `request_to_command` as one ownership
 
 Hydration unit coverage also verifies the provider-owned admission transition directly: the first chunk prepared by one hydration operation is `New`, while the next chunk from that same accepted operation is `Continuation`. This complements executor-level admission tests by fixing the source of the classification at the provider hydration state machine where the distinction is known.
 
+### 31. Performance observability foundation
+
+Native performance observation is compile-time opt-in through the `perf-trace` Cargo feature. The feature enables `tracing` spans but is disabled in normal builds, so production execution does not evaluate profiling-only span fields or require a tracing subscriber. Performance tracing is private instrumentation: it does not extend the public diagnostic event contract, the N-API bridge shape, provider results, cancellation behavior, or fail-closed error semantics.
+
+Phase 3 restores observability rather than the removed hand-written duration accumulators. The versioned backing constructor emits a `backing-construction` parent with nested `core-entry-conversion` and core snapshot spans for `parse`, `source-validation`, `depth-sort`, repeated depth-scoped `parent-resolution`, and repeated `children-sort`. Source validation emits per-source `source-open` and `source-metadata` spans, including work executed on bounded validation workers. Provider creation emits `provider-start`, with `projectedfs-start` around the native `PrjStartVirtualizing` path. These names provide structural correspondence with the former profiling regions without adding mutable timing totals or returning profiling data through the package API.
+
+This phase intentionally does not install a tracing subscriber or write trace files. Phase 4 adds napi-rs callback-wrapper events, Phase 5 owns Chrome Trace export and Perfetto inspection, and Phase 6 verifies coverage against the removed profiling regions. No performance optimization is selected from these spans until that verification is complete.
+
 ## Risks / Trade-offs
 
 - **Callback-backed providers cross the N-API boundary and are slower than native file-backed reads.** → Keep the native file-backed implementation separate and direct.
