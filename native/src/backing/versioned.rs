@@ -52,6 +52,7 @@ impl NativeVersionedFileBacking {
         generation: String,
         entries: impl IntoIterator<Item = NativeFileEntry>,
     ) -> Result<Self, String> {
+        let _snapshot_build = crate::perf_trace::perf_span!("versioned-snapshot-build").entered();
         let snapshot = VersionedFileSnapshot::build(generation, entries)?;
         Ok(Self {
             snapshot: RwLock::new(Arc::new(snapshot)),
@@ -153,6 +154,7 @@ impl VersionedFileSnapshot {
         validate_generation(&generation, None)?;
         let mut pending = Vec::new();
         let mut parse_error = None;
+        let parse_span = crate::perf_trace::perf_span!("parse").entered();
         for input in entries {
             match parse_entry_unvalidated(input) {
                 Ok(entry) => pending.push(entry),
@@ -162,6 +164,7 @@ impl VersionedFileSnapshot {
                 }
             }
         }
+        drop(parse_span);
         io::validate_sources(pending.iter().map(|entry| {
             (
                 entry.path.as_path(),
@@ -173,7 +176,9 @@ impl VersionedFileSnapshot {
         if let Some(error) = parse_error {
             return Err(error);
         }
+        let depth_sort_span = crate::perf_trace::perf_span!("depth-sort").entered();
         pending.sort_by_key(|entry| path_depth(&entry.path));
+        drop(depth_sort_span);
 
         let mut indexed: HashMap<PathBuf, Arc<VersionedEntry>> = HashMap::new();
         let mut children: HashMap<PathBuf, Arc<Vec<Arc<VersionedEntry>>>> = HashMap::new();
@@ -187,6 +192,12 @@ impl VersionedFileSnapshot {
                 .unwrap_or(pending.len());
             let mut additions = std::collections::HashMap::<PathBuf, Vec<Arc<VersionedEntry>>>::new();
 
+            let parent_resolution_span = crate::perf_trace::perf_span!(
+                "parent-resolution",
+                depth = depth,
+                entry_count = end - cursor,
+            )
+            .entered();
             for mut entry in pending[cursor..end].iter().cloned() {
                 let declared_parent = parent_path(&entry.path);
                 let parent = if declared_parent.as_os_str().is_empty() {
@@ -220,11 +231,19 @@ impl VersionedFileSnapshot {
                     return Err("duplicate versioned projected path".to_owned());
                 }
             }
+            drop(parent_resolution_span);
 
+            let children_sort_span = crate::perf_trace::perf_span!(
+                "children-sort",
+                depth = depth,
+                parent_count = additions.len(),
+            )
+            .entered();
             for (parent, mut entries) in additions {
                 sort_children(&mut entries)?;
                 children.insert(parent, Arc::new(entries));
             }
+            drop(children_sort_span);
             cursor = end;
         }
 

@@ -190,14 +190,17 @@ pub(crate) fn start_virtualizing(
     };
 
     let mut context: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT = null_mut();
-    let hresult = unsafe {
-        PrjStartVirtualizing(
-            root.as_ptr(),
-            &raw_callbacks,
-            instance_context,
-            start_options_ptr,
-            &mut context,
-        )
+    let hresult = {
+        let _projectedfs_start = crate::perf_trace::perf_span!("projectedfs-start").entered();
+        unsafe {
+            PrjStartVirtualizing(
+                root.as_ptr(),
+                &raw_callbacks,
+                instance_context,
+                start_options_ptr,
+                &mut context,
+            )
+        }
     };
     observe(
         &observer,

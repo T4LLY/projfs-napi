@@ -70,3 +70,10 @@
 - [x] 9.5 Batch versioned-delta sibling-list reconstruction by effective parent while preserving depth ordering, ProjectedFSLib comparison semantics, and generation atomicity.
 - [x] 9.6 Reuse captured directory-enumeration session snapshots and index cursors across buffer refills without repeating backing dispatch or bookmark rescans.
 - [x] 9.9 Use metadata-only Windows handles for construction-time source validation while keeping hydration data reads unchanged.
+
+## 10. Performance observability
+
+- [x] 10.1 Add an opt-in `perf-trace` native feature backed by `tracing`, with hierarchical spans for provider start and the versioned backing-construction regions previously covered by temporary profiling. Keep the feature disabled by default and separate from public diagnostics.
+- [ ] 10.2 Enable napi-rs generated callback tracing through `napi/tracing` and `napi-derive/tracing` only for profiling builds.
+- [ ] 10.3 Add `tracing-chrome` trace export for Perfetto inspection without making trace output part of normal builds.
+- [ ] 10.4 Verify the new TypeScript/Rust tracing path observes every major interval previously exposed by temporary profiling before selecting any new optimization target.
