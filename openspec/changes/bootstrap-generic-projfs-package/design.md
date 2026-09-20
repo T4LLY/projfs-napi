@@ -552,7 +552,9 @@ Native performance observation is compile-time opt-in through the `perf-trace` C
 
 Phase 3 restores observability rather than the removed hand-written duration accumulators. The versioned backing constructor emits a `backing-construction` parent with nested `core-entry-conversion` and core snapshot spans for `parse`, `source-validation`, `depth-sort`, repeated depth-scoped `parent-resolution`, and repeated `children-sort`. Source validation emits per-source `source-open` and `source-metadata` spans, including work executed on bounded validation workers. Provider creation emits `provider-start`, with `projectedfs-start` around the native `PrjStartVirtualizing` path. These names provide structural correspondence with the former profiling regions without adding mutable timing totals or returning profiling data through the package API.
 
-This phase intentionally does not install a tracing subscriber or write trace files. Phase 4 adds napi-rs callback-wrapper events, Phase 5 owns Chrome Trace export and Perfetto inspection, and Phase 6 verifies coverage against the removed profiling regions. No performance optimization is selected from these spans until that verification is complete.
+Phase 4 extends the same `perf-trace` feature to `napi/tracing` and `napi-derive/tracing`. This enables napi-rs generated callback-wrapper events only in profiling builds, using the upstream `napi` tracing target rather than hand-written boundary timers or wrapper code. Normal builds keep both dependency features disabled, and the generated events do not change the exported N-API surface, callback behavior, diagnostics contract, or error handling.
+
+This phase intentionally does not install a tracing subscriber or write trace files. Phase 5 owns Chrome Trace export and Perfetto inspection, and Phase 6 verifies coverage against the removed profiling regions. No performance optimization is selected from these spans until that verification is complete.
 
 ## Risks / Trade-offs
 

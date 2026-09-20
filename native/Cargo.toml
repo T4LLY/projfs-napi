@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 
 [features]
 default = []
-perf-trace = ["dep:tracing"]
+perf-trace = ["dep:tracing", "napi/tracing", "napi-derive/tracing"]
 
 [dependencies]
 napi = { version = "3.12", default-features = false, features = ["napi8"] }
