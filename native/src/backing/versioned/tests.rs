@@ -1,5 +1,6 @@
 use std::{
     fs,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -36,6 +37,12 @@ fn file(path: &str, source_path: PathBuf, size: u64) -> NativeFileEntry {
     )
 }
 
+fn set_read_only(path: &Path, read_only: bool) {
+    let mut permissions = fs::metadata(path).expect("temp file metadata").permissions();
+    permissions.set_readonly(read_only);
+    fs::set_permissions(path, permissions).expect("set temp file read-only state");
+}
+
 fn temp_file(bytes: &[u8]) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -46,7 +53,13 @@ fn temp_file(bytes: &[u8]) -> PathBuf {
         std::process::id()
     ));
     fs::write(&path, bytes).expect("write temp file");
+    set_read_only(&path, true);
     path
+}
+
+fn remove_temp_file(path: &Path) {
+    set_read_only(path, false);
+    fs::remove_file(path).expect("remove temp file");
 }
 
 #[test]
@@ -226,6 +239,59 @@ fn delta_preserves_depth_order_when_batching_parent_updates() {
 }
 
 #[test]
+fn build_accepts_read_only_versioned_source() {
+    let source = temp_file(b"abc");
+
+    NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [file("file.bin", source.clone(), 3)],
+    )
+    .expect("read-only versioned source");
+
+    remove_temp_file(&source);
+}
+
+#[test]
+fn build_rejects_writable_versioned_source() {
+    let source = temp_file(b"abc");
+    set_read_only(&source, false);
+
+    let result = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [file("file.bin", source.clone(), 3)],
+    );
+    let error = match result {
+        Ok(_) => panic!("writable versioned source must be rejected"),
+        Err(error) => error,
+    };
+    assert!(error.contains("file.bin"));
+    assert!(error.contains("is writable"));
+
+    fs::remove_file(source).expect("remove writable temp file");
+}
+
+#[test]
+fn delta_rejects_writable_versioned_source_without_advancing_generation() {
+    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("root")])
+        .expect("backing");
+    let source = temp_file(b"abc");
+    set_read_only(&source, false);
+
+    let result = backing.apply_delta(NativeVersionedFileDelta {
+        base_generation: "g1".to_owned(),
+        generation: "g2".to_owned(),
+        changes: vec![NativeVersionedFileChange::new(
+            "root\\file.bin",
+            Some(file("root\\file.bin", source.clone(), 3)),
+        )],
+    });
+    assert!(result.is_err());
+    assert_eq!(backing.generation(), "g1");
+
+    fs::remove_file(source).expect("remove writable temp file");
+}
+
+#[test]
 fn build_validates_shared_source_size_for_each_projected_entry() {
     let source = temp_file(b"abc");
     let result = NativeVersionedFileBacking::build(
@@ -241,7 +307,7 @@ fn build_validates_shared_source_size_for_each_projected_entry() {
     };
     assert!(error.contains("second.bin"));
     assert!(error.contains("has size 3, expected 4"));
-    fs::remove_file(source).expect("remove temp file");
+    remove_temp_file(&source);
 }
 
 #[test]
@@ -260,6 +326,6 @@ fn build_preserves_earlier_source_error_before_later_path_error() {
     };
     assert!(error.contains("first.bin"));
     assert!(error.contains("has size 3, expected 4"));
-    fs::remove_file(source).expect("remove temp file");
+    remove_temp_file(&source);
 }
 

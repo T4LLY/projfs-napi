@@ -70,6 +70,7 @@
 - [x] 9.5 Batch versioned-delta sibling-list reconstruction by effective parent while preserving depth ordering, ProjectedFSLib comparison semantics, and generation atomicity.
 - [x] 9.6 Reuse captured directory-enumeration session snapshots and index cursors across buffer refills without repeating backing dispatch or bookmark rescans.
 - [x] 9.9 Use metadata-only Windows handles for construction-time source validation while keeping hydration data reads unchanged.
+- [x] 9.10 Consolidate versioned immutable-source symlink, regular-file, size, and read-only checks into the native metadata-handle observation used by snapshot construction and delta validation.
 
 ## 10. Performance observability
 

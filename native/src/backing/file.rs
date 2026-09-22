@@ -11,6 +11,7 @@ use crate::{
 };
 
 pub(super) mod io;
+pub(super) mod source_validation;
 
 use super::{
     BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
@@ -450,7 +451,7 @@ impl ParsedEntry {
     }
 
     fn validate_source(&self) -> Result<(), NativeFileBackingBuildError> {
-        io::validate_source(
+        source_validation::validate_source(
             &self.virtual_path,
             &self.placeholder,
             self.source_path.as_ref(),
@@ -516,6 +517,10 @@ pub(crate) enum NativeFileBackingBuildError {
         path: PathBuf,
         source_path: PathBuf,
     },
+    SourceWritable {
+        path: PathBuf,
+        source_path: PathBuf,
+    },
     SourceSizeMismatch {
         path: PathBuf,
         source_path: PathBuf,
@@ -563,6 +568,12 @@ impl fmt::Display for NativeFileBackingBuildError {
             Self::SourceNotRegularFile { path, source_path } => write!(
                 formatter,
                 "local source {} for {} is not a regular file",
+                source_path.display(),
+                path.display()
+            ),
+            Self::SourceWritable { path, source_path } => write!(
+                formatter,
+                "local source {} for {} is writable",
                 source_path.display(),
                 path.display()
             ),

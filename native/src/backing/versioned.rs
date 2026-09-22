@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    file::{io, parse_virtual_path, NativeFileEntry},
+    file::{io, parse_virtual_path, source_validation, NativeFileEntry},
     BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
     DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
 };
@@ -165,7 +165,7 @@ impl VersionedFileSnapshot {
             }
         }
         drop(parse_span);
-        io::validate_sources(pending.iter().map(|entry| {
+        source_validation::validate_immutable_sources(pending.iter().map(|entry| {
             (
                 entry.path.as_path(),
                 &entry.placeholder,
@@ -499,8 +499,12 @@ impl VersionedFileSnapshot {
 
 fn parse_entry(input: NativeFileEntry) -> Result<VersionedEntry, String> {
     let entry = parse_entry_unvalidated(input)?;
-    io::validate_source(&entry.path, &entry.placeholder, entry.source_path.as_ref())
-        .map_err(|error| error.to_string())?;
+    source_validation::validate_immutable_source(
+        &entry.path,
+        &entry.placeholder,
+        entry.source_path.as_ref(),
+    )
+    .map_err(|error| error.to_string())?;
     Ok(entry)
 }
 

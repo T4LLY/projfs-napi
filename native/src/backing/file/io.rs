@@ -1,7 +1,6 @@
 use std::{
-    collections::HashMap,
-    fs::{File, OpenOptions},
-    os::windows::fs::{FileExt, OpenOptionsExt},
+    fs::File,
+    os::windows::fs::FileExt,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
@@ -13,14 +12,12 @@ use std::{
 
 use crate::{
     executor::{BlockingExecutor, ExecutorStartError, ExecutorSubmitError},
-    namespace::{EntryKind, PlaceholderInfo},
 };
 
 use super::super::{
     BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingRetirement, FileData,
     FileReadAdmission, FileReadRequest,
 };
-use super::NativeFileBackingBuildError;
 
 #[cfg(debug_assertions)]
 use std::ffi::OsString;
@@ -374,171 +371,6 @@ pub(super) fn read_source(
     }
 
     Ok(FileData::new(bytes))
-}
-
-pub(in crate::backing) fn validate_sources<'a>(
-    entries: impl IntoIterator<Item = (&'a Path, &'a PlaceholderInfo, Option<&'a PathBuf>)>,
-) -> Result<(), NativeFileBackingBuildError> {
-    let _source_validation = crate::perf_trace::perf_span!("source-validation").entered();
-    enum Validation {
-        None,
-        Error(NativeFileBackingBuildError),
-        File {
-            virtual_path: PathBuf,
-            source_path: PathBuf,
-            expected: u64,
-            source_index: usize,
-        },
-    }
-
-    let mut source_indexes = HashMap::<PathBuf, usize>::new();
-    let mut source_paths = Vec::<PathBuf>::new();
-    let mut validations = Vec::new();
-
-    for (virtual_path, placeholder, source_path) in entries {
-        let is_symlink = placeholder.extended_info().is_some();
-        let is_file = placeholder.metadata().kind() == EntryKind::File;
-        let validation = match (is_file, is_symlink, source_path) {
-            (true, false, Some(source_path)) => {
-                let source_index = *source_indexes.entry(source_path.clone()).or_insert_with(|| {
-                    let index = source_paths.len();
-                    source_paths.push(source_path.clone());
-                    index
-                });
-                Validation::File {
-                    virtual_path: virtual_path.to_path_buf(),
-                    source_path: source_path.clone(),
-                    expected: placeholder.metadata().file_size(),
-                    source_index,
-                }
-            }
-            (true, false, None) => Validation::Error(NativeFileBackingBuildError::MissingSource {
-                path: virtual_path.to_path_buf(),
-            }),
-            (_, _, Some(source_path)) => Validation::Error(NativeFileBackingBuildError::UnexpectedSource {
-                path: virtual_path.to_path_buf(),
-                source_path: source_path.clone(),
-            }),
-            (_, _, None) => Validation::None,
-        };
-        validations.push(validation);
-    }
-
-    let observations = observe_sources(&source_paths);
-    for validation in validations {
-        match validation {
-            Validation::None => {}
-            Validation::Error(error) => return Err(error),
-            Validation::File {
-                virtual_path,
-                source_path,
-                expected,
-                source_index,
-            } => {
-                let observation = &observations[source_index];
-                let metadata = observation.as_ref().map_err(|detail| {
-                    NativeFileBackingBuildError::SourceUnavailable {
-                        path: virtual_path.clone(),
-                        source_path: source_path.clone(),
-                        detail: detail.clone(),
-                    }
-                })?;
-                if !metadata.is_file {
-                    return Err(NativeFileBackingBuildError::SourceNotRegularFile {
-                        path: virtual_path,
-                        source_path,
-                    });
-                }
-                if metadata.len != expected {
-                    return Err(NativeFileBackingBuildError::SourceSizeMismatch {
-                        path: virtual_path,
-                        source_path,
-                        expected,
-                        actual: metadata.len,
-                    });
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-struct SourceObservation {
-    is_file: bool,
-    len: u64,
-}
-
-fn observe_sources(source_paths: &[PathBuf]) -> Vec<Result<SourceObservation, String>> {
-    if source_paths.is_empty() {
-        return Vec::new();
-    }
-
-    let workers = thread::available_parallelism()
-        .map_or(1, |count| count.get())
-        .min(SOURCE_VALIDATION_MAX_WORKERS)
-        .min(source_paths.len());
-    if workers <= 1 {
-        return source_paths.iter().map(|path| observe_source(path)).collect();
-    }
-
-    let chunk_size = source_paths.len().div_ceil(workers);
-    #[cfg(feature = "perf-trace")]
-    let source_validation_span = tracing::Span::current();
-    thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for chunk in source_paths.chunks(chunk_size) {
-            #[cfg(feature = "perf-trace")]
-            let worker_parent = source_validation_span.clone();
-            handles.push(scope.spawn(move || {
-                #[cfg(feature = "perf-trace")]
-                let _worker_span = crate::perf_trace::perf_span!(
-                    parent: &worker_parent,
-                    "source-validation-worker"
-                )
-                .entered();
-                chunk.iter().map(|path| observe_source(path)).collect::<Vec<_>>()
-            }));
-        }
-
-        let mut observations = Vec::with_capacity(source_paths.len());
-        for handle in handles {
-            observations.extend(handle.join().expect("source validation worker panicked"));
-        }
-        observations
-    })
-}
-
-fn open_source_metadata(source_path: &Path) -> std::io::Result<File> {
-    // Construction only needs a stable handle for metadata. Requesting
-    // dwDesiredAccess=0 avoids file-data read access while preserving
-    // handle-based Windows path/reparse resolution. Hydration still opens
-    // the source for actual data reads in `read_source`.
-    OpenOptions::new().access_mode(0).open(source_path)
-}
-
-fn observe_source(source_path: &Path) -> Result<SourceObservation, String> {
-    let file = {
-        let _source_open = crate::perf_trace::perf_span!("source-open").entered();
-        open_source_metadata(source_path).map_err(|error| error.to_string())?
-    };
-    let metadata = {
-        let _source_metadata = crate::perf_trace::perf_span!("source-metadata").entered();
-        file.metadata().map_err(|error| error.to_string())?
-    };
-    Ok(SourceObservation {
-        is_file: metadata.is_file(),
-        len: metadata.len(),
-    })
-}
-
-pub(in crate::backing) fn validate_source(
-    virtual_path: &Path,
-    placeholder: &PlaceholderInfo,
-    source_path: Option<&PathBuf>,
-) -> Result<(), NativeFileBackingBuildError> {
-    validate_sources(std::iter::once((virtual_path, placeholder, source_path)))
 }
 
 fn io_error(path: &Path, error: std::io::Error) -> BackingError {
