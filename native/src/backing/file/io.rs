@@ -23,7 +23,6 @@ use super::super::{
 use std::ffi::OsString;
 
 const NATIVE_FILE_READ_MAX_BYTES: u32 = 4 * 1024 * 1024;
-const SOURCE_VALIDATION_MAX_WORKERS: usize = 8;
 
 #[cfg(debug_assertions)]
 const TEST_READ_CAP_MIB_ENV: &str = "PROJFS_TEST_NATIVE_FILE_READ_MAX_MIB";
