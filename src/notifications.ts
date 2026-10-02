@@ -101,6 +101,13 @@ const publicKinds = Object.fromEntries(
   Object.entries(nativeKinds).map(([publicKind, nativeKind]) => [nativeKind, publicKind]),
 ) as Record<NativeNotificationKind, NotificationKind>;
 
+const maskUpdateEligibleKinds: ReadonlySet<NativeNotificationKind> = new Set([
+  "FileOpened",
+  "NewFileCreated",
+  "FileOverwritten",
+  "FileRenamed",
+]);
+
 export function prepareNotificationRegistration(
   options: NotificationOptions | undefined,
 ): PreparedNotificationRegistration | undefined {
@@ -196,7 +203,7 @@ function settleNotification(
   void Promise.resolve()
     .then(() => handler(fromNativeNotification(request)))
     .then(
-      (response) => completeNotification(request.requestId, response, getNative, recordHandlerFailure),
+      (response) => completeNotification(request.requestId, request.kind, response, getNative, recordHandlerFailure),
       () => {
         recordHandlerFailure();
         completeNative(request.requestId, failureResponse(), getNative);
@@ -206,6 +213,7 @@ function settleNotification(
 
 function completeNotification(
   requestId: bigint,
+  kind: NativeNotificationKind,
   response: void | NotificationResponse,
   getNative: () => NativeNotificationHandlerHandle | undefined,
   recordHandlerFailure: () => void,
@@ -216,6 +224,9 @@ function completeNotification(
   } catch {
     recordHandlerFailure();
     nativeResponse = failureResponse();
+  }
+  if (nativeResponse.maskMode !== undefined && !maskUpdateEligibleKinds.has(kind)) {
+    recordHandlerFailure();
   }
   completeNative(requestId, nativeResponse, getNative);
 }

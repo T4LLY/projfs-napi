@@ -113,3 +113,60 @@ test("rejected notification handler vetoes the operation without destabilizing t
     await current.cleanup();
   }
 });
+
+test("unsupported pre-delete mask update fails the operation and counts the invalid response", async () => {
+  const current = await fixture();
+  let provider;
+  const path = join(current.root, "unsupported-mask.txt");
+
+  try {
+    provider = await createProvider({
+      root: current.root,
+      backing: new FileBackingStore([]),
+      notifications: {
+        mappings: [{ root: "", notifications: ["preDelete"] }],
+        handler() {
+          return { notificationMask: ["preDelete"] };
+        },
+      },
+    });
+
+    await runNotificationClient("create", path);
+    await assert.rejects(runNotificationClient("unlink", path), /EINVAL/u);
+    assert.equal((await stat(path)).isFile(), true, "unsupported mask update unexpectedly deleted the file");
+    assert.ok(
+      provider.getNotificationObservationFailureCount() >= 1n,
+      "unsupported mask update did not advance the observation-failure count",
+    );
+  } finally {
+    await provider?.close();
+    await current.cleanup();
+  }
+});
+
+test("intentional failing HRESULT alone does not count as an observation failure", async () => {
+  const current = await fixture();
+  let provider;
+  const path = join(current.root, "intentional-veto.txt");
+
+  try {
+    provider = await createProvider({
+      root: current.root,
+      backing: new FileBackingStore([]),
+      notifications: {
+        mappings: [{ root: "", notifications: ["preDelete"] }],
+        handler() {
+          return { hresult: -2147467259 };
+        },
+      },
+    });
+
+    await runNotificationClient("create", path);
+    await assert.rejects(runNotificationClient("unlink", path));
+    assert.equal((await stat(path)).isFile(), true, "failing HRESULT did not veto deletion");
+    assert.equal(provider.getNotificationObservationFailureCount(), 0n);
+  } finally {
+    await provider?.close();
+    await current.cleanup();
+  }
+});
