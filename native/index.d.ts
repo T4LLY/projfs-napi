@@ -50,6 +50,14 @@ export declare class NativeProvider {
 }
 export type NativeProviderHandle = NativeProvider
 
+export declare class NativeVersionedFileBacking {
+  constructor(generation: string, entries: Array<NativeVersionedFileBackingEntry>)
+  get generation(): string
+  applyDelta(delta: NativeVersionedFileBackingDelta): void
+  startProvider(root: string, options: NativeProviderStartOptions, notificationHandler?: NativeNotificationHandler | undefined | null, notificationMappings?: Array<NativeNotificationMapping> | undefined | null, diagnosticHandler?: NativeDiagnosticHandler | undefined | null): NativeProvider
+}
+export type NativeVersionedFileBackingHandle = NativeVersionedFileBacking
+
 export declare function getOnDiskFileState(path: string): object
 
 export declare function markDirectoryAsPlaceholder(root: string, targetPath: string | undefined | null, providerId: Buffer | undefined | null, contentId: Buffer | undefined | null, instanceId: Buffer): void
@@ -257,6 +265,23 @@ export interface NativeUpdatePolicy {
   allowDirtyData: boolean
   allowTombstone: boolean
   allowReadOnly: boolean
+}
+
+export interface NativeVersionedFileBackingChange {
+  path: string
+  entry?: NativeVersionedFileBackingEntry
+}
+
+export interface NativeVersionedFileBackingDelta {
+  baseGeneration: string
+  generation: string
+  changes: Array<NativeVersionedFileBackingChange>
+}
+
+export interface NativeVersionedFileBackingEntry {
+  path: string
+  placeholder: NativePlaceholderInfo
+  sourcePath?: string
 }
 
 export interface NativeVirtualizationInstanceInfo {
