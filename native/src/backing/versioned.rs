@@ -415,7 +415,8 @@ impl VersionedFileSnapshot {
                     .unwrap_or_else(|| parent.join(&entry.name));
                 if let Some(existing) = existing {
                     if existing.placeholder.metadata().kind() == EntryKind::Directory
-                        && entry.placeholder.metadata().kind() != EntryKind::Directory
+                        && (entry.placeholder.metadata().kind() != EntryKind::Directory
+                            || entry.placeholder.extended_info().is_some())
                         && children
                             .get(&effective_path)
                             .is_some_and(|items| !items.is_empty())

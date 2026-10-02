@@ -26,6 +26,19 @@ fn directory(path: &str) -> NativeFileEntry {
     )
 }
 
+fn symlink_directory(path: &str, target: &str) -> NativeFileEntry {
+    NativeFileEntry::new(
+        path,
+        PlaceholderInfo::symlink(
+            EntryMetadata::new(EntryKind::Directory, 0, 0, 0, 0, 0, 0).expect("metadata"),
+            version(3),
+            target,
+        )
+        .expect("directory symlink"),
+        None,
+    )
+}
+
 fn file(path: &str, source_path: PathBuf, size: u64) -> NativeFileEntry {
     NativeFileEntry::new(
         path,
@@ -128,6 +141,119 @@ fn delta_rejects_non_empty_directory_deletion() {
     });
     assert!(result.is_err());
     assert_eq!(backing.generation(), "g1");
+}
+
+#[test]
+fn delta_rejects_replacing_non_empty_directory_with_directory_symlink_atomically() {
+    let backing = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [directory("parent"), directory("parent\\child")],
+    )
+    .expect("backing");
+
+    let result = backing.apply_delta(NativeVersionedFileDelta {
+        base_generation: "g1".to_owned(),
+        generation: "g2".to_owned(),
+        changes: vec![NativeVersionedFileChange::new(
+            "parent",
+            Some(symlink_directory("parent", "outside")),
+        )],
+    });
+
+    assert!(result.is_err());
+    assert_eq!(backing.generation(), "g1");
+    let snapshot = backing.current();
+    let parent = snapshot
+        .resolve_request(OsStr::new("parent"))
+        .expect("parent lookup")
+        .expect("parent remains");
+    assert_eq!(parent.placeholder.metadata().kind(), EntryKind::Directory);
+    assert!(parent.placeholder.extended_info().is_none());
+    assert!(snapshot
+        .resolve_request(OsStr::new("parent\\child"))
+        .expect("child lookup")
+        .is_some());
+    assert_eq!(
+        snapshot
+            .namespace_children(OsStr::new("parent"))
+            .expect("parent children")
+            .len(),
+        1,
+    );
+}
+
+#[test]
+fn delta_allows_directory_symlink_after_deleting_descendants_in_same_batch() {
+    let backing = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [
+            directory("parent"),
+            directory("parent\\child"),
+            directory("parent\\child\\nested"),
+        ],
+    )
+    .expect("backing");
+
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".to_owned(),
+            generation: "g2".to_owned(),
+            changes: vec![
+                NativeVersionedFileChange::new("parent\\child\\nested", None),
+                NativeVersionedFileChange::new("parent\\child", None),
+                NativeVersionedFileChange::new(
+                    "parent",
+                    Some(symlink_directory("parent", "outside")),
+                ),
+            ],
+        })
+        .expect("delete descendants before replacing parent");
+
+    assert_eq!(backing.generation(), "g2");
+    let snapshot = backing.current();
+    let parent = snapshot
+        .resolve_request(OsStr::new("parent"))
+        .expect("parent lookup")
+        .expect("parent remains");
+    assert_eq!(parent.placeholder.metadata().kind(), EntryKind::Directory);
+    assert!(parent.placeholder.extended_info().is_some());
+    assert!(snapshot
+        .resolve_request(OsStr::new("parent\\child"))
+        .expect("child lookup")
+        .is_none());
+    assert!(snapshot
+        .resolve_request(OsStr::new("parent\\child\\nested"))
+        .expect("nested lookup")
+        .is_none());
+    assert!(snapshot
+        .namespace_children(OsStr::new("parent"))
+        .expect("empty symlink children")
+        .is_empty());
+}
+
+#[test]
+fn delta_allows_replacing_empty_directory_with_directory_symlink() {
+    let backing =
+        NativeVersionedFileBacking::build("g1".to_owned(), [directory("parent")]).expect("backing");
+
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".to_owned(),
+            generation: "g2".to_owned(),
+            changes: vec![NativeVersionedFileChange::new(
+                "parent",
+                Some(symlink_directory("parent", "outside")),
+            )],
+        })
+        .expect("empty directory replacement");
+
+    assert_eq!(backing.generation(), "g2");
+    let parent = backing
+        .current()
+        .resolve_request(OsStr::new("parent"))
+        .expect("parent lookup")
+        .expect("parent remains");
+    assert!(parent.placeholder.extended_info().is_some());
 }
 
 #[test]
