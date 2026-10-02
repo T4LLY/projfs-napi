@@ -129,10 +129,15 @@ function createCallbackBackingCallbacks(
       settle(
         request.requestId,
         () => callbacks.enumerateDirectory(request.path),
-        (entries) => getNative()?.resolveDirectory(
-          request.requestId,
-          Array.from(entries, toNativeDirectoryEntry),
-        ),
+        (entries) => {
+          if (!Array.isArray(entries)) {
+            throw new ProjFsError("invalidData", "enumerateDirectory must return an array");
+          }
+          getNative()?.resolveDirectory(
+            request.requestId,
+            Array.from(entries, toNativeDirectoryEntry),
+          );
+        },
         getNative,
       );
     },
