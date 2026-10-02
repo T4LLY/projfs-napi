@@ -6,6 +6,8 @@ pub(super) const SECURITY_DESCRIPTOR_REVISION: u8 = 1;
 pub(super) const SE_SELF_RELATIVE: u16 = 0x8000;
 pub(super) const SECURITY_DESCRIPTOR_RELATIVE_SIZE: usize = 20;
 const ACL_HEADER_SIZE: usize = 8;
+const ACL_REVISION_MIN: u8 = 2;
+const ACL_REVISION_MAX: u8 = 4;
 const ACE_HEADER_SIZE: usize = 4;
 const SID_HEADER_SIZE: usize = 8;
 const SID_MAX_SUB_AUTHORITIES: usize = 15;
@@ -45,7 +47,10 @@ fn validate_relative_offset(
     descriptor: &[u8],
     offset: usize,
 ) -> std::result::Result<(), PlaceholderVariableDataError> {
-    if offset < SECURITY_DESCRIPTOR_RELATIVE_SIZE || offset >= descriptor.len() {
+    if offset < SECURITY_DESCRIPTOR_RELATIVE_SIZE
+        || offset >= descriptor.len()
+        || offset % size_of::<u32>() != 0
+    {
         return Err(PlaceholderVariableDataError::SecurityDescriptorOffsetOutOfRange);
     }
     Ok(())
@@ -83,6 +88,9 @@ fn validate_acl(
         return Err(PlaceholderVariableDataError::SecurityDescriptorInvalidAcl);
     };
     if header_end > descriptor.len() {
+        return Err(PlaceholderVariableDataError::SecurityDescriptorInvalidAcl);
+    }
+    if !(ACL_REVISION_MIN..=ACL_REVISION_MAX).contains(&descriptor[offset]) {
         return Err(PlaceholderVariableDataError::SecurityDescriptorInvalidAcl);
     }
     let acl_size = read_u16(descriptor, offset + 2) as usize;

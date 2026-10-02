@@ -27,6 +27,39 @@ fn read_u32(bytes: &[u8], offset: usize) -> u32 {
     ])
 }
 
+fn relative_security_descriptor() -> Vec<u8> {
+    let mut descriptor = vec![0u8; SECURITY_DESCRIPTOR_RELATIVE_SIZE];
+    descriptor[0] = SECURITY_DESCRIPTOR_REVISION;
+    descriptor[2..4].copy_from_slice(&SE_SELF_RELATIVE.to_le_bytes());
+    descriptor
+}
+
+fn descriptor_with_sid(field_offset: usize, offset: usize) -> Vec<u8> {
+    let mut descriptor = vec![0u8; offset + 8];
+    descriptor[..SECURITY_DESCRIPTOR_RELATIVE_SIZE]
+        .copy_from_slice(&relative_security_descriptor());
+    descriptor[field_offset..field_offset + 4].copy_from_slice(&(offset as u32).to_le_bytes());
+    descriptor[offset] = 1;
+    descriptor[offset + 1] = 0;
+    descriptor
+}
+
+fn descriptor_with_acl(field_offset: usize, offset: usize, revision: u8) -> Vec<u8> {
+    let mut descriptor = vec![0u8; offset + 8];
+    descriptor[..SECURITY_DESCRIPTOR_RELATIVE_SIZE]
+        .copy_from_slice(&relative_security_descriptor());
+    let present = if field_offset == 12 {
+        0x0010u16
+    } else {
+        0x0004u16
+    };
+    descriptor[2..4].copy_from_slice(&(SE_SELF_RELATIVE | present).to_le_bytes());
+    descriptor[field_offset..field_offset + 4].copy_from_slice(&(offset as u32).to_le_bytes());
+    descriptor[offset] = revision;
+    descriptor[offset + 2..offset + 4].copy_from_slice(&8u16.to_le_bytes());
+    descriptor
+}
+
 #[test]
 fn empty_auxiliary_data_keeps_optional_sections_zeroed() {
     let buffer = PlaceholderInfoBuffer::new(
@@ -182,5 +215,48 @@ fn security_descriptor_requires_self_relative_offsets() {
     assert_eq!(
         validate_security_descriptor(&descriptor),
         Err(PlaceholderVariableDataError::SecurityDescriptorOffsetOutOfRange)
+    );
+}
+
+#[test]
+fn security_descriptor_rejects_unaligned_relative_references() {
+    let cases = [
+        (4usize, descriptor_with_sid(4, 21)),
+        (8usize, descriptor_with_sid(8, 21)),
+        (12usize, descriptor_with_acl(12, 21, 2)),
+        (16usize, descriptor_with_acl(16, 21, 2)),
+    ];
+
+    let results = cases
+        .iter()
+        .map(|(_, descriptor)| validate_security_descriptor(descriptor))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        results,
+        vec![Err(PlaceholderVariableDataError::SecurityDescriptorOffsetOutOfRange); cases.len()],
+        "all relative reference fields must be DWORD-aligned: {:?}",
+        cases.iter().map(|(field, _)| field).collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn security_descriptor_accepts_supported_acl_revisions_and_rejects_others() {
+    for revision in [2u8, 3, 4] {
+        let descriptor = descriptor_with_acl(16, 20, revision);
+        assert_eq!(validate_security_descriptor(&descriptor), Ok(()));
+    }
+
+    let invalid_revisions = [0u8, 1, 5, 255];
+    let results = invalid_revisions
+        .iter()
+        .map(|&revision| validate_security_descriptor(&descriptor_with_acl(16, 20, revision)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        results,
+        vec![
+            Err(PlaceholderVariableDataError::SecurityDescriptorInvalidAcl);
+            invalid_revisions.len()
+        ],
+        "invalid ACL revisions must be rejected: {invalid_revisions:?}",
     );
 }
