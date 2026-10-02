@@ -180,7 +180,9 @@ impl NativeNotificationCallbacks for ProviderNotificationRuntime {
 
         match self.handler.handle(event, completion) {
             NotificationDispatch::Complete(response) => Self::synchronous_response(kind, response),
-            NotificationDispatch::Pending => {
+            NotificationDispatch::Pending(retirement) => {
+                self.commands
+                    .replace_backing_retirement(request_id, retirement);
                 record_diagnostic(
                     &self.diagnostics,
                     DiagnosticEvent::new(

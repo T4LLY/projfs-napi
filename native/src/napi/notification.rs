@@ -15,6 +15,7 @@ use ::napi::{
 use napi_derive::napi;
 
 use crate::{
+    backing::BackingRetirement,
     notification::{
         NotificationCompletion, NotificationDispatch, NotificationEvent, NotificationHandler,
         NotificationKind, NotificationMapping, NotificationMaskUpdate, NotificationRegistration,
@@ -269,7 +270,7 @@ struct NapiNotificationHandler {
     observation_failure_count: AtomicU64,
     event_loop_released: AtomicBool,
     callback: Arc<NotificationCallback>,
-    pending: Mutex<HashMap<u64, NotificationCompletion>>,
+    pending: Arc<Mutex<HashMap<u64, NotificationCompletion>>>,
 }
 
 impl NapiNotificationHandler {
@@ -279,7 +280,7 @@ impl NapiNotificationHandler {
             observation_failure_count: AtomicU64::new(0),
             event_loop_released: AtomicBool::new(false),
             callback,
-            pending: Mutex::new(HashMap::new()),
+            pending: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -350,7 +351,7 @@ impl NotificationHandler for NapiNotificationHandler {
             return NotificationDispatch::Complete(NotificationResponse::from_hresult(result));
         }
 
-        NotificationDispatch::Pending
+        NotificationDispatch::pending_with(pending_retirement(&self.pending, request_id))
     }
 }
 
@@ -391,6 +392,18 @@ fn remove_pending(
     lock(pending).remove(&request_id)
 }
 
+fn pending_retirement(
+    pending: &Arc<Mutex<HashMap<u64, NotificationCompletion>>>,
+    request_id: u64,
+) -> BackingRetirement {
+    let pending = Arc::downgrade(pending);
+    BackingRetirement::new(move || {
+        if let Some(pending) = pending.upgrade() {
+            let _ = remove_pending(pending.as_ref(), request_id);
+        }
+    })
+}
+
 fn take_pending(
     pending: &Mutex<HashMap<u64, NotificationCompletion>>,
     request_id: u64,
@@ -410,4 +423,38 @@ fn request_id_from_bigint(value: &BigInt) -> ::napi::Result<u64> {
         ));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn retiring_pending_notification_drops_completion_without_running_it() {
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let completed = Arc::new(AtomicUsize::new(0));
+        let completion_count = completed.clone();
+        lock(&pending).insert(
+            7,
+            NotificationCompletion::new(move |_| {
+                completion_count.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+
+        pending_retirement(&pending, 7).retire();
+
+        assert!(!lock(&pending).contains_key(&7));
+        assert_eq!(completed.load(Ordering::Relaxed), 0);
+        assert!(take_pending(&pending, 7).is_err());
+    }
+
+    #[test]
+    fn pending_retirement_is_safe_after_map_is_dropped() {
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let retirement = pending_retirement(&pending, 8);
+        drop(pending);
+
+        retirement.retire();
+    }
 }

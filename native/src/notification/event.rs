@@ -1,5 +1,6 @@
 use std::{ffi::OsString, sync::Arc};
 
+use crate::backing::BackingRetirement;
 use crate::windows::{CallbackData, HResult, NativeNotification};
 
 use super::mapping::{NotificationKind, NotificationMaskUpdate};
@@ -103,7 +104,13 @@ impl NotificationResponse {
 
 pub(crate) enum NotificationDispatch {
     Complete(NotificationResponse),
-    Pending,
+    Pending(Option<BackingRetirement>),
+}
+
+impl NotificationDispatch {
+    pub(crate) fn pending_with(retirement: BackingRetirement) -> Self {
+        Self::Pending(Some(retirement))
+    }
 }
 
 pub(crate) struct NotificationCompletion {
