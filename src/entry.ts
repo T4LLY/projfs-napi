@@ -57,7 +57,11 @@ export interface DirectoryEntry {
 }
 
 export function toNativeMetadata(metadata: EntryMetadata): NativeEntryMetadata {
-  if (metadata.kind === "directory" && metadata.fileSize !== 0n) {
+  const kind = metadata.kind;
+  if (kind !== "file" && kind !== "directory") {
+    throw new ProjFsError("invalidArgument", 'metadata.kind must be "file" or "directory"');
+  }
+  if (kind === "directory" && metadata.fileSize !== 0n) {
     throw new ProjFsError("invalidArgument", "directory fileSize must be 0");
   }
   if (metadata.fileSize < 0n || metadata.fileSize > BigInt("9223372036854775807")) {
@@ -77,7 +81,7 @@ export function toNativeMetadata(metadata: EntryMetadata): NativeEntryMetadata {
     throw new ProjFsError("invalidArgument", "fileAttributes must be an unsigned 32-bit integer");
   }
   return {
-    isDirectory: metadata.kind === "directory",
+    isDirectory: kind === "directory",
     fileSize: metadata.fileSize,
     creationTime: metadata.creationTime,
     lastAccessTime: metadata.lastAccessTime,
