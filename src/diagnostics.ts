@@ -124,16 +124,22 @@ export function prepareDiagnostics(
   }
 
   const binding = loadNativeBinding();
-  const native = new binding.NativeDiagnosticHandler((event) => {
+  const native = new binding.NativeDiagnosticHandler(createDiagnosticCallback(options));
+  return {
+    handler: native,
+    releaseEventLoop: () => native.releaseEventLoop(),
+  };
+}
+
+function createDiagnosticCallback(
+  options: DiagnosticOptions,
+): (event: NativeDiagnosticEvent) => void {
+  return (event) => {
     try {
       void Promise.resolve(options.handler(fromNativeDiagnosticEvent(event))).catch(() => {});
     } catch {
       // Diagnostics must never alter provider behavior.
     }
-  });
-  return {
-    handler: native,
-    releaseEventLoop: () => native.releaseEventLoop(),
   };
 }
 

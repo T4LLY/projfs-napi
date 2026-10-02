@@ -264,7 +264,7 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
           }
         }
       },
-      () => notifications?.observationFailureCount() ?? 0n,
+      notifications?.observationFailureCount ?? noNotificationObservationFailures,
     );
   } catch (error) {
     try {
@@ -279,6 +279,10 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
     }
     throw asProjFsError(error, "failed to start ProjFS provider");
   }
+}
+
+function noNotificationObservationFailures(): bigint {
+  return 0n;
 }
 
 function toNativeCachedItemPath(path: string): string {

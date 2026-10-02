@@ -71,6 +71,15 @@ export interface PreparedNotificationRegistration {
   readonly releaseEventLoop: () => void;
 }
 
+interface NotificationNativeHolder {
+  nativeRef?: WeakRef<NativeNotificationHandlerHandle>;
+}
+
+interface NotificationFailureState {
+  cachedNativeCount: bigint;
+  handlerFailureCount: bigint;
+}
+
 const E_FAIL = -2147467259;
 
 const nativeKinds: Record<NotificationKind, NativeNotificationKind> = {
@@ -116,19 +125,66 @@ export function prepareNotificationRegistration(
 
   const mappings = Array.from(options.mappings ?? [], toNativeMapping);
   const binding = loadNativeBinding();
-  let nativeRef: WeakRef<NativeNotificationHandlerHandle> | undefined;
-  let handlerFailureCount = 0n;
-  const recordHandlerFailure = () => { handlerFailureCount += 1n; };
-  const native = new binding.NativeNotificationHandler((request) => {
-    settleNotification(request, options.handler, () => nativeRef?.deref(), recordHandlerFailure);
-  });
-  nativeRef = new WeakRef(native);
+  const holder: NotificationNativeHolder = {};
+  const state: NotificationFailureState = { cachedNativeCount: 0n, handlerFailureCount: 0n };
+  const native = new binding.NativeNotificationHandler(
+    createNotificationCallback(options, holder, createFailureRecorder(state)),
+  );
+  holder.nativeRef = new WeakRef(native);
   return {
     handler: native,
     mappings,
-    observationFailureCount: () => native.observationFailureCount() + handlerFailureCount,
-    releaseEventLoop: () => native.releaseEventLoop(),
+    observationFailureCount: createObservationFailureCounter(holder, state),
+    releaseEventLoop: createNotificationRelease(native, state),
   };
+}
+
+function createNotificationCallback(
+  options: NotificationOptions,
+  holder: NotificationNativeHolder,
+  recordHandlerFailure: () => void,
+): (request: NativeNotificationRequest) => void {
+  const getNative = () => holder.nativeRef?.deref();
+  return (request) => {
+    settleNotification(request, options.handler, getNative, recordHandlerFailure);
+  };
+}
+
+function createFailureRecorder(state: NotificationFailureState): () => void {
+  return () => { state.handlerFailureCount += 1n; };
+}
+
+function createObservationFailureCounter(
+  holder: NotificationNativeHolder,
+  state: NotificationFailureState,
+): () => bigint {
+  return () => {
+    const native = holder.nativeRef?.deref();
+    if (native !== undefined) {
+      cacheNativeFailureCount(native, state);
+    }
+    return state.cachedNativeCount + state.handlerFailureCount;
+  };
+}
+
+function createNotificationRelease(
+  native: NativeNotificationHandlerHandle,
+  state: NotificationFailureState,
+): () => void {
+  return () => {
+    cacheNativeFailureCount(native, state);
+    native.releaseEventLoop();
+  };
+}
+
+function cacheNativeFailureCount(
+  native: NativeNotificationHandlerHandle,
+  state: NotificationFailureState,
+): void {
+  const count = native.observationFailureCount();
+  if (count > state.cachedNativeCount) {
+    state.cachedNativeCount = count;
+  }
 }
 
 function settleNotification(

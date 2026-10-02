@@ -6,9 +6,12 @@ import {
   type NativeBackingError,
   type NativeBackingErrorKind,
   type NativeCallbackBackingHandle,
+  type NativeDirectoryEnumerationRequest,
   type NativeDiagnosticHandlerHandle,
+  type NativeFileReadRequest,
   type NativeNotificationHandlerHandle,
   type NativeNotificationMapping,
+  type NativePlaceholderRequest,
   type NativeProviderHandle,
 } from "./native.js";
 
@@ -60,51 +63,11 @@ export class CallbackBackingStore implements BackingStore {
 
   [startBackingStore](root: string, options: BackingStartOptions): StartedBackingStore {
     const binding = loadNativeBinding();
-    let nativeRef: WeakRef<NativeCallbackBackingHandle> | undefined;
-    const getNative = (): NativeCallbackBackingHandle | undefined => nativeRef?.deref();
-
+    const holder: CallbackBackingNativeHolder = {};
     const native = new binding.NativeCallbackBacking(
-      (request) => {
-        settle(
-          request.requestId,
-          () => this.#callbacks.getPlaceholder(request.path),
-          (value) => getNative()?.resolvePlaceholder(
-            request.requestId,
-            value === null ? null : toNativePlaceholder(value),
-          ),
-          getNative,
-        );
-      },
-      (request) => {
-        settle(
-          request.requestId,
-          () => this.#callbacks.enumerateDirectory(request.path),
-          (entries) => getNative()?.resolveDirectory(
-            request.requestId,
-            Array.from(entries, toNativeDirectoryEntry),
-          ),
-          getNative,
-        );
-      },
-      (request) => {
-        settle(
-          request.requestId,
-          () => this.#callbacks.readFile({
-            path: request.path,
-            byteOffset: request.byteOffset,
-            length: request.length,
-          }),
-          (data) => {
-            if (!(data instanceof Uint8Array)) {
-              throw new ProjFsError("invalidData", "readFile must return Uint8Array");
-            }
-            getNative()?.resolveFileRead(request.requestId, Buffer.from(data));
-          },
-          getNative,
-        );
-      },
+      ...createCallbackBackingCallbacks(this.#callbacks, holder),
     );
-    nativeRef = new WeakRef(native);
+    holder.nativeRef = new WeakRef(native);
 
     const nativeOptions = {
       useNegativePathCache: options.useNegativePathCache,
@@ -132,9 +95,69 @@ export class CallbackBackingStore implements BackingStore {
     return {
       provider,
       retain: native,
-      releaseEventLoop: () => native.releaseEventLoop(),
+      releaseEventLoop: createCallbackBackingRelease(native),
     };
   }
+}
+
+interface CallbackBackingNativeHolder {
+  nativeRef?: WeakRef<NativeCallbackBackingHandle>;
+}
+
+function createCallbackBackingCallbacks(
+  callbacks: CallbackBackingStoreCallbacks,
+  holder: CallbackBackingNativeHolder,
+): [
+  (request: NativePlaceholderRequest) => void,
+  (request: NativeDirectoryEnumerationRequest) => void,
+  (request: NativeFileReadRequest) => void,
+] {
+  const getNative = () => holder.nativeRef?.deref();
+  return [
+    (request) => {
+      settle(
+        request.requestId,
+        () => callbacks.getPlaceholder(request.path),
+        (value) => getNative()?.resolvePlaceholder(
+          request.requestId,
+          value === null ? null : toNativePlaceholder(value),
+        ),
+        getNative,
+      );
+    },
+    (request) => {
+      settle(
+        request.requestId,
+        () => callbacks.enumerateDirectory(request.path),
+        (entries) => getNative()?.resolveDirectory(
+          request.requestId,
+          Array.from(entries, toNativeDirectoryEntry),
+        ),
+        getNative,
+      );
+    },
+    (request) => {
+      settle(
+        request.requestId,
+        () => callbacks.readFile({
+          path: request.path,
+          byteOffset: request.byteOffset,
+          length: request.length,
+        }),
+        (data) => {
+          if (!(data instanceof Uint8Array)) {
+            throw new ProjFsError("invalidData", "readFile must return Uint8Array");
+          }
+          getNative()?.resolveFileRead(request.requestId, Buffer.from(data));
+        },
+        getNative,
+      );
+    },
+  ];
+}
+
+function createCallbackBackingRelease(native: NativeCallbackBackingHandle): () => void {
+  return () => native.releaseEventLoop();
 }
 
 function settle<T>(
