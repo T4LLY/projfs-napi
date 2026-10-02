@@ -231,18 +231,20 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
     throw new ProjFsError("invalidArgument", "ProviderOptions.backing is required");
   }
 
-  const notifications = prepareNotificationRegistration(options.notifications);
-  const diagnostics = prepareDiagnostics(options.diagnostics);
-  const startOptions: BackingStartOptions = {
-    useNegativePathCache: optionalBoolean(options.negativePathCache, "negativePathCache"),
-    poolThreadCount: optionalU32(options.poolThreadCount, "poolThreadCount"),
-    concurrentThreadCount: optionalU32(options.concurrentThreadCount, "concurrentThreadCount"),
-    notificationHandler: notifications?.handler,
-    notificationMappings: notifications?.mappings,
-    diagnosticHandler: diagnostics?.handler,
-  };
+  let notifications: ReturnType<typeof prepareNotificationRegistration> = undefined;
+  let diagnostics: ReturnType<typeof prepareDiagnostics> = undefined;
 
   try {
+    notifications = prepareNotificationRegistration(options.notifications);
+    diagnostics = prepareDiagnostics(options.diagnostics);
+    const startOptions: BackingStartOptions = {
+      useNegativePathCache: optionalBoolean(options.negativePathCache, "negativePathCache"),
+      poolThreadCount: optionalU32(options.poolThreadCount, "poolThreadCount"),
+      concurrentThreadCount: optionalU32(options.concurrentThreadCount, "concurrentThreadCount"),
+      notificationHandler: notifications?.handler,
+      notificationMappings: notifications?.mappings,
+      diagnosticHandler: diagnostics?.handler,
+    };
     const started = options.backing[startBackingStore](options.root, startOptions);
     return new ProviderImpl(
       started.provider,
