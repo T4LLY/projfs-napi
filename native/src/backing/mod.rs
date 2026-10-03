@@ -1,4 +1,4 @@
-use std::{ffi::OsString, fmt};
+use std::{ffi::OsString, fmt, sync::Arc};
 
 use crate::namespace::{NamespaceEntry, PlaceholderInfo};
 
@@ -16,6 +16,12 @@ pub(crate) type BackingResult<T> = Result<T, BackingError>;
 /// callback returns `ERROR_IO_PENDING`. The contract deliberately contains no
 /// N-API, JavaScript, Win32 callback, or ProjectedFSLib buffer types.
 pub(crate) trait BackingSource: Send + Sync + 'static {
+    /// Select a command-scoped view before hydration metadata is requested.
+    /// None preserves the existing backing for sources without generation pins.
+    fn pin_hydration(&self) -> Option<Arc<dyn BackingSource>> {
+        None
+    }
+
     /// Maximum ranged file-read transfer this backing wants the hydration
     /// runtime to request at once. This is a source-specific tuning boundary,
     /// not a public API guarantee. The runtime may raise it to satisfy the

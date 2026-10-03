@@ -80,6 +80,12 @@ impl NativeVersionedFileBacking {
 }
 
 impl BackingSource for NativeVersionedFileBacking {
+    fn pin_hydration(&self) -> Option<Arc<dyn BackingSource>> {
+        Some(Arc::new(PinnedVersionedFileBacking {
+            snapshot: self.current(),
+        }))
+    }
+
     fn max_file_read_length(&self) -> u32 {
         io::max_file_read_length()
     }
@@ -89,11 +95,7 @@ impl BackingSource for NativeVersionedFileBacking {
         request: PlaceholderRequest,
         _completion: BackingCompletion<Option<PlaceholderInfo>>,
     ) -> BackingDispatch<Option<PlaceholderInfo>> {
-        let snapshot = self.current();
-        match snapshot.resolve_request(request.path()) {
-            Ok(entry) => BackingDispatch::complete(entry.map(|entry| entry.placeholder.clone())),
-            Err(error) => BackingDispatch::fail(error),
-        }
+        self.current().dispatch_placeholder(request)
     }
 
     fn enumerate_directory(
@@ -101,8 +103,7 @@ impl BackingSource for NativeVersionedFileBacking {
         request: DirectoryEnumerationRequest,
         _completion: BackingCompletion<Vec<NamespaceEntry>>,
     ) -> BackingDispatch<Vec<NamespaceEntry>> {
-        let snapshot = self.current();
-        BackingDispatch::Complete(snapshot.namespace_children(request.path()))
+        self.current().dispatch_directory(request)
     }
 
     fn read_file(
@@ -110,8 +111,69 @@ impl BackingSource for NativeVersionedFileBacking {
         request: FileReadRequest,
         completion: BackingCompletion<FileData>,
     ) -> BackingDispatch<FileData> {
-        let snapshot = self.current();
-        let entry = match snapshot.resolve_request(request.path()) {
+        self.current().dispatch_read(request, completion)
+    }
+}
+
+/// Keeps generation mappings alive, not the caller-owned physical source files.
+struct PinnedVersionedFileBacking {
+    snapshot: Arc<VersionedFileSnapshot>,
+}
+
+impl BackingSource for PinnedVersionedFileBacking {
+    fn max_file_read_length(&self) -> u32 {
+        io::max_file_read_length()
+    }
+
+    fn get_placeholder(
+        &self,
+        request: PlaceholderRequest,
+        _completion: BackingCompletion<Option<PlaceholderInfo>>,
+    ) -> BackingDispatch<Option<PlaceholderInfo>> {
+        self.snapshot.dispatch_placeholder(request)
+    }
+
+    fn enumerate_directory(
+        &self,
+        request: DirectoryEnumerationRequest,
+        _completion: BackingCompletion<Vec<NamespaceEntry>>,
+    ) -> BackingDispatch<Vec<NamespaceEntry>> {
+        self.snapshot.dispatch_directory(request)
+    }
+
+    fn read_file(
+        &self,
+        request: FileReadRequest,
+        completion: BackingCompletion<FileData>,
+    ) -> BackingDispatch<FileData> {
+        self.snapshot.dispatch_read(request, completion)
+    }
+}
+
+impl VersionedFileSnapshot {
+    fn dispatch_placeholder(
+        &self,
+        request: PlaceholderRequest,
+    ) -> BackingDispatch<Option<PlaceholderInfo>> {
+        match self.resolve_request(request.path()) {
+            Ok(entry) => BackingDispatch::complete(entry.map(|entry| entry.placeholder.clone())),
+            Err(error) => BackingDispatch::fail(error),
+        }
+    }
+
+    fn dispatch_directory(
+        &self,
+        request: DirectoryEnumerationRequest,
+    ) -> BackingDispatch<Vec<NamespaceEntry>> {
+        BackingDispatch::Complete(self.namespace_children(request.path()))
+    }
+
+    fn dispatch_read(
+        &self,
+        request: FileReadRequest,
+        completion: BackingCompletion<FileData>,
+    ) -> BackingDispatch<FileData> {
+        let entry = match self.resolve_request(request.path()) {
             Ok(Some(entry)) => entry,
             Ok(None) => {
                 return BackingDispatch::fail(BackingError::new(

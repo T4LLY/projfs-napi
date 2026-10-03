@@ -455,3 +455,368 @@ fn build_preserves_earlier_source_error_before_later_path_error() {
     remove_temp_file(&source);
 }
 
+// New-admission saturation is intentional production behavior; isolate these
+// deterministic read tests from each other rather than retrying/backing off.
+static C1_NATIVE_READ_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct C1Sources(Vec<PathBuf>);
+
+impl C1Sources {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn add(&mut self, byte: u8, size: usize) -> PathBuf {
+        let path = temp_file(&vec![byte; size]);
+        self.0.push(path.clone());
+        path
+    }
+}
+
+impl Drop for C1Sources {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            if path.exists() {
+                remove_temp_file(path);
+            }
+        }
+    }
+}
+
+fn c1_metadata(source: &dyn BackingSource) -> Option<PlaceholderInfo> {
+    match source.get_placeholder(
+        PlaceholderRequest::new("data.bin"),
+        BackingCompletion::new(|_| panic!("native metadata is inline")),
+    ) {
+        BackingDispatch::Complete(result) => result.expect("metadata lookup"),
+        _ => panic!("native metadata unexpectedly pending"),
+    }
+}
+
+fn c1_read(
+    source: &dyn BackingSource,
+    offset: u64,
+    length: u32,
+    admission: crate::backing::FileReadAdmission,
+) -> Result<Vec<u8>, BackingError> {
+    use std::{sync::mpsc, time::Duration};
+    let (tx, rx) = mpsc::channel();
+    let dispatch = source.read_file(
+        FileReadRequest::new("data.bin", offset, length).with_admission(admission),
+        BackingCompletion::new(move |result| tx.send(result).expect("read receiver alive")),
+    );
+    match dispatch {
+        BackingDispatch::Complete(result) => {
+            assert!(result.is_err(), "nonzero native file I/O must defer");
+            result.map(|data| data.as_slice().to_vec())
+        }
+        BackingDispatch::Pending(retirement) => {
+            let retirement = retirement.expect("native deferred read retains retirement");
+            let result = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("native read settles");
+            // Retiring after completion cannot deliver a second result.
+            retirement.retire();
+            assert!(rx.try_recv().is_err());
+            result.map(|data| data.as_slice().to_vec())
+        }
+    }
+}
+
+fn c1_publish(
+    backing: &NativeVersionedFileBacking,
+    base: &str,
+    generation: &str,
+    replacement: Option<NativeFileEntry>,
+) {
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: base.to_owned(),
+            generation: generation.to_owned(),
+            changes: vec![NativeVersionedFileChange::new("data.bin", replacement)],
+        })
+        .expect("publish generation");
+}
+
+#[test]
+fn hydration_pin_keeps_metadata_size_and_reads_across_publications() {
+    let _reads = C1_NATIVE_READ_TESTS
+        .lock()
+        .expect("serialize native read tests");
+    use crate::backing::FileReadAdmission::{Continuation, New};
+    let mut sources = C1Sources::new();
+    let old = sources.add(0x11, 8);
+    let newer = sources.add(0x22, 12);
+    let newest = sources.add(0x33, 16);
+    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [file("data.bin", old, 8)])
+        .expect("backing");
+    let pinned = backing.pin_hydration().expect("versioned pin");
+    assert_eq!(
+        pinned.max_file_read_length(),
+        backing.max_file_read_length()
+    );
+    assert_eq!(pinned.max_file_read_length(), io::max_file_read_length());
+
+    // Publication wins before metadata lookup, but after snapshot capture.
+    c1_publish(&backing, "g1", "g2", Some(file("data.bin", newer, 12)));
+    assert_eq!(
+        c1_metadata(pinned.as_ref())
+            .expect("pinned file")
+            .metadata()
+            .file_size(),
+        8
+    );
+    assert_eq!(
+        c1_read(pinned.as_ref(), 0, 4, New).expect("first old range"),
+        vec![0x11; 4]
+    );
+    let fresh = backing.pin_hydration().expect("fresh pin");
+    assert_eq!(
+        c1_metadata(fresh.as_ref())
+            .expect("new file")
+            .metadata()
+            .file_size(),
+        12
+    );
+    assert_eq!(
+        c1_read(fresh.as_ref(), 0, 4, New).expect("new source"),
+        vec![0x22; 4]
+    );
+
+    // A second publication falls between chunks for both retained views.
+    c1_publish(&backing, "g2", "g3", Some(file("data.bin", newest, 16)));
+    assert_eq!(
+        c1_read(pinned.as_ref(), 4, 4, Continuation).expect("second old range"),
+        vec![0x11; 4]
+    );
+    assert_eq!(
+        c1_read(fresh.as_ref(), 8, 4, Continuation).expect("new-generation tail"),
+        vec![0x22; 4]
+    );
+    assert_eq!(
+        c1_metadata(pinned.as_ref())
+            .expect("old metadata")
+            .metadata()
+            .file_size(),
+        8
+    );
+    let latest = backing.pin_hydration().expect("latest pin");
+    assert_eq!(
+        c1_metadata(latest.as_ref())
+            .expect("latest file")
+            .metadata()
+            .file_size(),
+        16
+    );
+    assert_eq!(
+        c1_read(latest.as_ref(), 12, 4, New).expect("latest source"),
+        vec![0x33; 4]
+    );
+}
+
+#[test]
+fn hydration_pin_survives_logical_deletion_but_fresh_view_is_missing() {
+    let _reads = C1_NATIVE_READ_TESTS
+        .lock()
+        .expect("serialize native read tests");
+    use crate::backing::FileReadAdmission::{Continuation, New};
+    let mut sources = C1Sources::new();
+    let old = sources.add(0x11, 8);
+    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [file("data.bin", old, 8)])
+        .expect("backing");
+    let pinned = backing.pin_hydration().expect("pin");
+    c1_publish(&backing, "g1", "g2", None);
+    assert_eq!(
+        c1_metadata(pinned.as_ref())
+            .expect("old metadata")
+            .metadata()
+            .file_size(),
+        8
+    );
+    assert_eq!(
+        c1_read(pinned.as_ref(), 0, 4, New).expect("old first range"),
+        vec![0x11; 4]
+    );
+    assert_eq!(
+        c1_read(pinned.as_ref(), 4, 4, Continuation).expect("old second range"),
+        vec![0x11; 4]
+    );
+    let fresh = backing.pin_hydration().expect("fresh pin");
+    assert!(c1_metadata(fresh.as_ref()).is_none());
+    assert_eq!(
+        c1_read(fresh.as_ref(), 0, 4, New)
+            .expect_err("deleted mapping")
+            .kind(),
+        BackingErrorKind::NotFound
+    );
+    for (view, expected_children) in [(pinned.as_ref(), 1), (fresh.as_ref(), 0)] {
+        match view.enumerate_directory(
+            DirectoryEnumerationRequest::new(""),
+            BackingCompletion::new(|_| panic!("native enumeration is inline")),
+        ) {
+            BackingDispatch::Complete(result) => {
+                assert_eq!(result.expect("children").len(), expected_children)
+            }
+            _ => panic!("native enumeration unexpectedly pending"),
+        }
+    }
+}
+
+#[test]
+fn hydration_publication_capture_race_keeps_one_complete_generation() {
+    let _reads = C1_NATIVE_READ_TESTS
+        .lock()
+        .expect("serialize native read tests");
+    use crate::backing::FileReadAdmission::{Continuation, New};
+    use std::{sync::Barrier, thread};
+    let mut sources = C1Sources::new();
+    let old = sources.add(0x11, 8);
+    let new = sources.add(0x22, 12);
+    let backing = Arc::new(
+        NativeVersionedFileBacking::build("g1".to_owned(), [file("data.bin", old, 8)])
+            .expect("backing"),
+    );
+    let gate = Arc::new(Barrier::new(3));
+    let capture_backing = backing.clone();
+    let capture_gate = gate.clone();
+    let capture = thread::spawn(move || {
+        capture_gate.wait();
+        capture_backing.pin_hydration().expect("racing capture")
+    });
+    let publish_backing = backing.clone();
+    let publish_gate = gate.clone();
+    let publish = thread::spawn(move || {
+        publish_gate.wait();
+        c1_publish(
+            &publish_backing,
+            "g1",
+            "g2",
+            Some(file("data.bin", new, 12)),
+        );
+    });
+    gate.wait();
+    let pinned = capture.join().expect("capture thread");
+    publish.join().expect("publication thread");
+    let size = c1_metadata(pinned.as_ref())
+        .expect("captured metadata")
+        .metadata()
+        .file_size();
+    let byte = match size {
+        8 => 0x11,
+        12 => 0x22,
+        _ => panic!("mixed metadata"),
+    };
+    assert_eq!(
+        c1_read(pinned.as_ref(), 0, 4, New).expect("first captured range"),
+        vec![byte; 4]
+    );
+    assert_eq!(
+        c1_read(pinned.as_ref(), size - 4, 4, Continuation).expect("last captured range"),
+        vec![byte; 4]
+    );
+    let fresh = backing.pin_hydration().expect("post-publication capture");
+    assert_eq!(
+        c1_metadata(fresh.as_ref())
+            .expect("latest metadata")
+            .metadata()
+            .file_size(),
+        12
+    );
+    assert_eq!(
+        c1_read(fresh.as_ref(), 8, 4, New).expect("latest bytes"),
+        vec![0x22; 4]
+    );
+}
+
+#[test]
+fn hydration_pin_missing_physical_source_fails_without_new_generation_fallback() {
+    let _reads = C1_NATIVE_READ_TESTS
+        .lock()
+        .expect("serialize native read tests");
+    use crate::backing::FileReadAdmission::{Continuation, New};
+    let mut sources = C1Sources::new();
+    let old = sources.add(0x11, 8);
+    let new = sources.add(0x22, 12);
+    let backing =
+        NativeVersionedFileBacking::build("g1".to_owned(), [file("data.bin", old.clone(), 8)])
+            .expect("backing");
+    let pinned = backing.pin_hydration().expect("pin");
+    assert_eq!(
+        c1_read(pinned.as_ref(), 0, 4, New).expect("old first range"),
+        vec![0x11; 4]
+    );
+    c1_publish(&backing, "g1", "g2", Some(file("data.bin", new, 12)));
+    // Intentional violation of caller-owned-source availability; a pin is not a lease.
+    remove_temp_file(&old);
+    assert_eq!(
+        c1_read(pinned.as_ref(), 4, 4, Continuation)
+            .expect_err("old source missing")
+            .kind(),
+        BackingErrorKind::NotFound
+    );
+    assert_eq!(
+        c1_metadata(pinned.as_ref())
+            .expect("old mapping retained")
+            .metadata()
+            .file_size(),
+        8
+    );
+    let fresh = backing.pin_hydration().expect("fresh pin");
+    assert_eq!(
+        c1_read(fresh.as_ref(), 4, 4, New).expect("valid new source remains available"),
+        vec![0x22; 4]
+    );
+}
+
+#[test]
+fn non_versioned_default_pin_preserves_arc_identity_and_native_read_cap() {
+    let _reads = C1_NATIVE_READ_TESTS
+        .lock()
+        .expect("serialize native read tests");
+    use crate::backing::{FileReadAdmission::New, NativeFileBacking};
+    let mut sources = C1Sources::new();
+    let source_path = sources.add(0x44, 8);
+    let backing: Arc<dyn BackingSource> = Arc::new(
+        NativeFileBacking::build([file("data.bin", source_path, 8)]).expect("static backing"),
+    );
+    assert!(backing.pin_hydration().is_none());
+    let selected = backing
+        .pin_hydration()
+        .unwrap_or_else(|| Arc::clone(&backing));
+    assert!(Arc::ptr_eq(&selected, &backing));
+    assert_eq!(selected.max_file_read_length(), io::max_file_read_length());
+    assert_eq!(
+        c1_metadata(selected.as_ref())
+            .expect("static metadata")
+            .metadata()
+            .file_size(),
+        8
+    );
+    assert_eq!(
+        c1_read(selected.as_ref(), 0, 4, New).expect("static native I/O"),
+        vec![0x44; 4]
+    );
+}
+
+#[test]
+fn hydration_pin_retains_snapshot_only_until_its_view_is_dropped() {
+    let backing =
+        NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")]).expect("backing");
+    let snapshot = backing.current();
+    let weak = Arc::downgrade(&snapshot);
+    let pinned = backing.pin_hydration().expect("pin");
+    drop(snapshot);
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".to_owned(),
+            generation: "g2".to_owned(),
+            changes: Vec::new(),
+        })
+        .expect("publication");
+    assert!(weak.upgrade().is_some());
+    drop(pinned);
+    assert!(
+        weak.upgrade().is_none(),
+        "pin must not create a snapshot cycle"
+    );
+}

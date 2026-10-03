@@ -214,6 +214,11 @@ impl RequiredCallbacks for ProviderRuntime {
             Ok(command) => command,
             Err(error) => return error,
         };
+        // Capture once before metadata; every chunk uses this command's view.
+        let hydration_backing = self
+            .backing
+            .pin_hydration()
+            .unwrap_or_else(|| Arc::clone(&self.backing));
         let context = data.context();
         let write_alignment = match context.instance_info() {
             Ok(info) => info.write_alignment,
@@ -224,7 +229,7 @@ impl RequiredCallbacks for ProviderRuntime {
         let cancellation = command.cancellation();
 
         let async_runtime = Arc::new(HydrationRuntime::new(
-            self.backing.clone(),
+            Arc::clone(&hydration_backing),
             self.commands.clone(),
         ));
         let completion_runtime = async_runtime.clone();
@@ -243,10 +248,7 @@ impl RequiredCallbacks for ProviderRuntime {
             );
         });
 
-        match self
-            .backing
-            .get_placeholder(PlaceholderRequest::new(path.clone()), completion)
-        {
+        match hydration_backing.get_placeholder(PlaceholderRequest::new(path.clone()), completion) {
             BackingDispatch::Complete(result) => async_runtime.continue_after_placeholder_inline(
                 request_id,
                 command.cancellation(),
