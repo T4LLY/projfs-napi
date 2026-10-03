@@ -791,3 +791,13 @@
         assert!(!command.cancellation().is_cancelled());
         coordinator.begin_shutdown();
     }
+    impl CommandCoordinator {
+        pub(crate) fn poison_registry_for_test(&self) {
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = self.state.lock().expect("test registry initially healthy");
+                panic!("C11 injected registry poison");
+            }));
+            assert!(panic.is_err());
+            assert!(self.state.is_poisoned());
+        }
+    }

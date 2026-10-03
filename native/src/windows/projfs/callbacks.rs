@@ -275,57 +275,61 @@ unsafe fn invoke_tracked_callback(
     let Some(instance) = (unsafe { instance.as_ref() }) else {
         return invalid_parameter().value();
     };
-    let callback_data = CallbackData { raw: raw_data };
-    observe(
-        &instance.observer,
-        NativeProviderEvent::CallbackEntered {
-            operation,
-            command_id: raw_data.CommandId,
-            path: callback_data.file_path(),
-        },
-    );
-    if !instance.accepts_work() {
-        let result = HResult::from_win32(ERROR_OPERATION_ABORTED).value();
+    // Contain tracking panics as well as dispatch panics before returning to Win32.
+    catch_unwind(AssertUnwindSafe(|| {
+        let callback_data = CallbackData { raw: raw_data };
         observe(
             &instance.observer,
-            NativeProviderEvent::CallbackReturned {
+            NativeProviderEvent::CallbackEntered {
                 operation,
                 command_id: raw_data.CommandId,
                 path: callback_data.file_path(),
-                hresult: result,
             },
         );
-        return result;
-    }
+        if !instance.accepts_work() {
+            let result = HResult::from_win32(ERROR_OPERATION_ABORTED).value();
+            observe(
+                &instance.observer,
+                NativeProviderEvent::CallbackReturned {
+                    operation,
+                    command_id: raw_data.CommandId,
+                    path: callback_data.file_path(),
+                    hresult: result,
+                },
+            );
+            return result;
+        }
 
-    let command_id = raw_data.CommandId;
-    if !instance.commands.callback_started(command_id) {
-        let result = invalid_parameter().value();
+        let command_id = raw_data.CommandId;
+        if !instance.commands.callback_started(command_id) {
+            let result = invalid_parameter().value();
+            observe(
+                &instance.observer,
+                NativeProviderEvent::CallbackReturned {
+                    operation,
+                    command_id,
+                    path: callback_data.file_path(),
+                    hresult: result,
+                },
+            );
+            return result;
+        }
+
+        let result = catch_unwind(AssertUnwindSafe(|| invoke(instance, callback_data)))
+            .unwrap_or(HResult::new(E_FAIL));
+        let returned = instance.commands.callback_finished(command_id, result).value();
         observe(
             &instance.observer,
             NativeProviderEvent::CallbackReturned {
                 operation,
                 command_id,
                 path: callback_data.file_path(),
-                hresult: result,
+                hresult: returned,
             },
         );
-        return result;
-    }
-
-    let result = catch_unwind(AssertUnwindSafe(|| invoke(instance, callback_data)))
-        .unwrap_or(HResult::new(E_FAIL));
-    let returned = instance.commands.callback_finished(command_id, result).value();
-    observe(
-        &instance.observer,
-        NativeProviderEvent::CallbackReturned {
-            operation,
-            command_id,
-            path: callback_data.file_path(),
-            hresult: returned,
-        },
-    );
-    returned
+        returned
+    }))
+    .unwrap_or(E_FAIL)
 }
 
 unsafe extern "system" fn cancel_command_callback(data: *const PRJ_CALLBACK_DATA) {
