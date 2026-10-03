@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{Condvar, Mutex, MutexGuard},
 };
 
@@ -159,9 +160,16 @@ impl CommandCoordinator {
         access: impl FnOnce(VirtualizationContextRef) -> T,
     ) -> Option<(T, bool)> {
         let claim = self.claim_native_access(request_id)?;
-        let result = access(claim.context);
-        let remains_pending = self.finish_native_access(claim);
-        Some((result, remains_pending))
+        match catch_unwind(AssertUnwindSafe(|| access(claim.context))) {
+            Ok(result) => {
+                let remains_pending = self.finish_native_access(claim);
+                Some((result, remains_pending))
+            }
+            Err(payload) => {
+                self.abandon_claim(claim.request_id, claim.command_id);
+                resume_unwind(payload)
+            }
+        }
     }
 
     pub(crate) fn complete(&self, request_id: RequestId, result: HResult) -> Result<bool> {
@@ -182,9 +190,18 @@ impl CommandCoordinator {
             return Ok(false);
         };
 
-        let native_result = complete(claim.context, claim.command_id);
-        self.finish_completion(claim);
-        native_result.map(|()| true)
+        match catch_unwind(AssertUnwindSafe(|| {
+            complete(claim.context, claim.command_id)
+        })) {
+            Ok(native_result) => {
+                self.finish_completion(claim);
+                native_result.map(|()| true)
+            }
+            Err(payload) => {
+                self.abandon_claim(claim.request_id, claim.command_id);
+                resume_unwind(payload)
+            }
+        }
     }
 
     pub(crate) fn begin_shutdown(&self) {
@@ -287,6 +304,30 @@ impl CommandCoordinator {
                 false
             }
             NativeAccessFinish::Invalid => false,
+        }
+    }
+
+    fn abandon_claim(&self, request_id: RequestId, command_id: i32) {
+        let retirement = {
+            let mut state = self.lock();
+            if state.request_to_command.get(&request_id).copied() != Some(command_id)
+                || !state.commands.get(&command_id).is_some_and(|record| {
+                    record.request_id() == Some(request_id) && record.is_native_in_flight()
+                })
+            {
+                return;
+            }
+
+            let Some(mut record) = state.remove_command(command_id) else {
+                return;
+            };
+            let retirement = record.cancel();
+            self.changed.notify_all();
+            retirement
+        };
+
+        if let Some(retirement) = retirement {
+            retirement.retire();
         }
     }
 

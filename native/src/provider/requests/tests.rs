@@ -24,6 +24,73 @@
         }
     }
 
+    fn registered_pending(coordinator: &CommandCoordinator, command_id: i32) -> AsyncCommand {
+        started(coordinator, command_id);
+        let command = coordinator
+            .register_async(fake_data(command_id))
+            .expect("register");
+        assert_eq!(
+            CommandCallbacks::callback_finished(
+                coordinator,
+                command_id,
+                HResult::from_win32(ERROR_IO_PENDING),
+            ),
+            HResult::from_win32(ERROR_IO_PENDING),
+        );
+        command
+    }
+
+    fn assert_panic_claim_abandoned(
+        coordinator: &CommandCoordinator,
+        command: &AsyncCommand,
+        command_id: i32,
+    ) {
+        let state = coordinator.lock();
+        assert!(
+            !state.commands.contains_key(&command_id),
+            "panic retained an in-flight claim: {:?}",
+            state.commands.get(&command_id),
+        );
+        assert!(!state.request_to_command.contains_key(&command.request_id()));
+        for (&request_id, &indexed_command_id) in &state.request_to_command {
+            let record = state
+                .commands
+                .get(&indexed_command_id)
+                .expect("request index points to a live command");
+            assert_eq!(record.request_id(), Some(request_id));
+        }
+        for (&indexed_command_id, record) in &state.commands {
+            if let Some(request_id) = record.request_id() {
+                assert_eq!(
+                    state.request_to_command.get(&request_id),
+                    Some(&indexed_command_id)
+                );
+            }
+        }
+        drop(state);
+        assert!(command.cancellation().is_cancelled());
+    }
+
+    fn assert_panic_payload(panic: Box<dyn std::any::Any + Send>, expected: &'static str) {
+        assert_eq!(panic.downcast_ref::<&'static str>(), Some(&expected));
+    }
+
+    fn wait_until_shutting_down(coordinator: &CommandCoordinator) {
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            if coordinator.lock().shutting_down {
+                return;
+            }
+            assert!(Instant::now() < deadline, "shutdown did not begin in time");
+            thread::yield_now();
+        }
+    }
+
     #[test]
     fn poisoned_command_registry_fails_closed() {
         use std::{
@@ -445,4 +512,282 @@
         assert!(coordinator.claim_completion(command.request_id()).is_none());
         coordinator.finish_shutdown();
         assert!(!CommandCallbacks::callback_started(&coordinator, 42));
+    }
+
+    #[test]
+    fn panic_in_native_access_abandons_claim_before_resuming() {
+        use std::{
+            cell::Cell,
+            panic::{catch_unwind, panic_any, AssertUnwindSafe},
+        };
+
+        let coordinator = CommandCoordinator::default();
+        let command = registered_pending(&coordinator, 61);
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            coordinator.with_pending_native(command.request_id(), |_context| {
+                panic_any("native-access-panic");
+            })
+        }))
+        .expect_err("native-access panic must resume");
+
+        assert_panic_payload(panic, "native-access-panic");
+        assert_panic_claim_abandoned(&coordinator, &command, 61);
+        let completion_calls = Cell::new(0);
+        assert!(!coordinator
+            .complete_native(command.request_id(), |_context, _command_id| {
+                completion_calls.set(completion_calls.get() + 1);
+                Ok(())
+            })
+            .expect("abandoned command must not complete"));
+        assert_eq!(completion_calls.get(), 0);
+        coordinator.begin_shutdown();
+    }
+
+    #[test]
+    fn panic_in_completion_abandons_claim_before_resuming() {
+        use std::{
+            cell::Cell,
+            panic::{catch_unwind, panic_any, AssertUnwindSafe},
+        };
+
+        let coordinator = CommandCoordinator::default();
+        let command = registered_pending(&coordinator, 62);
+        let completion_calls = Cell::new(0);
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            coordinator.complete_native(command.request_id(), |_context, _command_id| {
+                completion_calls.set(completion_calls.get() + 1);
+                panic_any("completion-panic");
+            })
+        }))
+        .expect_err("completion panic must resume");
+
+        assert_panic_payload(panic, "completion-panic");
+        assert_eq!(completion_calls.get(), 1);
+        assert_panic_claim_abandoned(&coordinator, &command, 62);
+        assert_eq!(
+            coordinator
+                .complete_native(command.request_id(), |_context, _command_id| {
+                    completion_calls.set(completion_calls.get() + 1);
+                    Ok(())
+                })
+                .expect("retired command does not invoke completion"),
+            false,
+        );
+        assert_eq!(completion_calls.get(), 1);
+        coordinator.begin_shutdown();
+    }
+
+    #[test]
+    fn cancellation_during_native_access_panic_still_abandons_claim() {
+        use std::panic::{catch_unwind, panic_any, AssertUnwindSafe};
+
+        let coordinator = CommandCoordinator::default();
+        let command = registered_pending(&coordinator, 63);
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            coordinator.with_pending_native(command.request_id(), |_context| {
+                CommandCallbacks::cancel_command(&coordinator, 63);
+                panic_any("cancelled-native-access-panic");
+            })
+        }))
+        .expect_err("cancelled native-access panic must resume");
+
+        assert_panic_payload(panic, "cancelled-native-access-panic");
+        assert_panic_claim_abandoned(&coordinator, &command, 63);
+        coordinator.begin_shutdown();
+    }
+
+    #[test]
+    fn shutdown_waiting_on_panicking_native_access_is_unblocked() {
+        use std::{
+            panic::{catch_unwind, panic_any, AssertUnwindSafe},
+            sync::{mpsc, Arc},
+            thread,
+            time::Duration,
+        };
+
+        let coordinator = Arc::new(CommandCoordinator::default());
+        let command = registered_pending(coordinator.as_ref(), 64);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (panic_tx, panic_rx) = mpsc::channel();
+        let access_coordinator = coordinator.clone();
+        let request_id = command.request_id();
+        let access_thread = thread::spawn(move || {
+            let panic = catch_unwind(AssertUnwindSafe(|| {
+                access_coordinator.with_pending_native(request_id, |_context| {
+                    entered_tx.send(()).expect("announce native access");
+                    panic_rx.recv().expect("release native access");
+                    panic_any("waiting-native-access-panic");
+                })
+            }))
+            .expect_err("native-access panic must resume");
+            assert_panic_payload(panic, "waiting-native-access-panic");
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("native access entered");
+
+        let (shutdown_done_tx, shutdown_done_rx) = mpsc::channel();
+        let shutdown_coordinator = coordinator.clone();
+        let shutdown_thread = thread::spawn(move || {
+            shutdown_coordinator.begin_shutdown();
+            shutdown_done_tx.send(()).expect("announce shutdown");
+        });
+        wait_until_shutting_down(coordinator.as_ref());
+        assert!(shutdown_done_rx.try_recv().is_err());
+
+        panic_tx.send(()).expect("release panic");
+        access_thread.join().expect("access thread");
+        shutdown_done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("panic cleanup unblocks waiting shutdown");
+        shutdown_thread.join().expect("shutdown thread");
+        assert_panic_claim_abandoned(coordinator.as_ref(), &command, 64);
+        coordinator.finish_shutdown();
+    }
+
+    #[test]
+    fn shutdown_waiting_on_panicking_completion_is_unblocked() {
+        use std::{
+            panic::{catch_unwind, panic_any, AssertUnwindSafe},
+            sync::{mpsc, Arc},
+            thread,
+            time::Duration,
+        };
+
+        let coordinator = Arc::new(CommandCoordinator::default());
+        let command = registered_pending(coordinator.as_ref(), 65);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (panic_tx, panic_rx) = mpsc::channel();
+        let completion_coordinator = coordinator.clone();
+        let request_id = command.request_id();
+        let completion_thread = thread::spawn(move || {
+            let panic = catch_unwind(AssertUnwindSafe(|| {
+                completion_coordinator.complete_native(request_id, |_context, _command_id| {
+                    entered_tx.send(()).expect("announce completion");
+                    panic_rx.recv().expect("release completion");
+                    panic_any("waiting-completion-panic");
+                })
+            }))
+            .expect_err("completion panic must resume");
+            assert_panic_payload(panic, "waiting-completion-panic");
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("completion entered");
+
+        let (shutdown_done_tx, shutdown_done_rx) = mpsc::channel();
+        let shutdown_coordinator = coordinator.clone();
+        let shutdown_thread = thread::spawn(move || {
+            shutdown_coordinator.begin_shutdown();
+            shutdown_done_tx.send(()).expect("announce shutdown");
+        });
+        wait_until_shutting_down(coordinator.as_ref());
+        assert!(shutdown_done_rx.try_recv().is_err());
+
+        panic_tx.send(()).expect("release panic");
+        completion_thread.join().expect("completion thread");
+        shutdown_done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("panic cleanup unblocks waiting shutdown");
+        shutdown_thread.join().expect("shutdown thread");
+        assert_panic_claim_abandoned(coordinator.as_ref(), &command, 65);
+        coordinator.finish_shutdown();
+    }
+
+    #[test]
+    fn successful_native_access_remains_pending_and_completes_exactly_once() {
+        use std::cell::Cell;
+
+        let coordinator = CommandCoordinator::default();
+        let command = registered_pending(&coordinator, 66);
+        let access_calls = Cell::new(0);
+        assert_eq!(
+            coordinator.with_pending_native(command.request_id(), |_context| {
+                access_calls.set(access_calls.get() + 1);
+                String::from("native-access-value")
+            }),
+            Some((String::from("native-access-value"), true)),
+        );
+        assert_eq!(access_calls.get(), 1);
+        {
+            let state = coordinator.lock();
+            let record = state
+                .commands
+                .get(&66)
+                .expect("successful access stays pending");
+            assert!(record.is_pending());
+            assert!(!record.is_native_in_flight());
+            assert_eq!(record.request_id(), Some(command.request_id()));
+            assert_eq!(
+                state.request_to_command.get(&command.request_id()),
+                Some(&66)
+            );
+        }
+        assert!(!command.cancellation().is_cancelled());
+
+        let completion_calls = Cell::new(0);
+        assert_eq!(
+            coordinator.complete_native(command.request_id(), |_context, command_id| {
+                assert_eq!(command_id, 66);
+                completion_calls.set(completion_calls.get() + 1);
+                Ok(())
+            }),
+            Ok(true),
+        );
+        {
+            let state = coordinator.lock();
+            assert!(!state.commands.contains_key(&66));
+            assert!(!state.request_to_command.contains_key(&command.request_id()));
+        }
+        assert_eq!(
+            coordinator.complete_native(command.request_id(), |_context, _command_id| {
+                completion_calls.set(completion_calls.get() + 1);
+                Ok(())
+            }),
+            Ok(false),
+        );
+        assert_eq!(completion_calls.get(), 1);
+        assert!(!command.cancellation().is_cancelled());
+        coordinator.begin_shutdown();
+    }
+
+    #[test]
+    fn completion_returned_error_is_preserved_and_retires_normally() {
+        use crate::windows::ProjectedFsError;
+        use std::cell::Cell;
+
+        let coordinator = CommandCoordinator::default();
+        let command = registered_pending(&coordinator, 67);
+        let expected = ProjectedFsError::HResult {
+            operation: "C12 injected completion error",
+            hresult: HResult::from_win32(ERROR_INVALID_PARAMETER),
+        };
+        let completion_calls = Cell::new(0);
+        assert_eq!(
+            coordinator.complete_native(command.request_id(), |_context, command_id| {
+                assert_eq!(command_id, 67);
+                completion_calls.set(completion_calls.get() + 1);
+                Err(expected.clone())
+            }),
+            Err(expected),
+        );
+        {
+            let state = coordinator.lock();
+            assert!(!state.commands.contains_key(&67));
+            assert!(!state.request_to_command.contains_key(&command.request_id()));
+            assert!(!state
+                .commands
+                .values()
+                .any(CommandRecord::is_native_in_flight));
+        }
+        assert_eq!(
+            coordinator.complete_native(command.request_id(), |_context, _command_id| {
+                completion_calls.set(completion_calls.get() + 1);
+                Ok(())
+            }),
+            Ok(false),
+        );
+        assert_eq!(completion_calls.get(), 1);
+        assert!(!command.cancellation().is_cancelled());
+        coordinator.begin_shutdown();
     }
