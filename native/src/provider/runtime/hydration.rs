@@ -136,7 +136,8 @@ impl HydrationRuntime {
             context,
             data_stream_id,
             path,
-            chunks,
+            chunks: Arc::new(chunks),
+            next_chunk_index: 0,
             next_read_admission: FileReadAdmission::New,
         })
     }
@@ -150,7 +151,8 @@ struct HydrationOperation {
     context: VirtualizationContextRef,
     data_stream_id: GuidValue,
     path: OsString,
-    chunks: VecDeque<HydrationChunk>,
+    chunks: Arc<VecDeque<HydrationChunk>>,
+    next_chunk_index: usize,
     next_read_admission: FileReadAdmission,
 }
 
@@ -160,7 +162,7 @@ impl HydrationOperation {
             if self.cancellation.is_cancelled() {
                 return HResult::from_win32(ERROR_OPERATION_ABORTED);
             }
-            let Some(chunk) = self.chunks.pop_front() else {
+            let Some(chunk) = self.next_chunk() else {
                 return HResult::new(S_OK);
             };
             let request = self.next_file_read_request(chunk);
@@ -202,7 +204,7 @@ impl HydrationOperation {
                 );
                 return;
             }
-            let Some(chunk) = self.chunks.pop_front() else {
+            let Some(chunk) = self.next_chunk() else {
                 let _ = self.runtime.commands.complete(self.request_id, HResult::new(S_OK));
                 return;
             };
@@ -239,6 +241,12 @@ impl HydrationOperation {
         self.next_read_admission = FileReadAdmission::Continuation;
         FileReadRequest::new(self.path.clone(), chunk.byte_offset(), chunk.length())
             .with_admission(admission)
+    }
+
+    fn next_chunk(&mut self) -> Option<HydrationChunk> {
+        let chunk = self.chunks.get(self.next_chunk_index).copied()?;
+        self.next_chunk_index += 1;
+        Some(chunk)
     }
 
     fn finish_chunk_async(self, chunk: HydrationChunk, result: Result<FileData, BackingError>) {
@@ -355,6 +363,45 @@ mod tests {
     }
 
     #[test]
+    fn hydration_operation_clones_share_chunk_storage() {
+        let commands = Arc::new(CommandCoordinator::default());
+        assert!(CommandCallbacks::callback_started(commands.as_ref(), 69));
+        let command = commands
+            .register_async(CallbackData::for_test(69))
+            .expect("register hydration command");
+        let runtime = Arc::new(HydrationRuntime::new(Arc::new(ChunkedBacking), commands));
+        let metadata =
+            EntryMetadata::new(EntryKind::File, 8192, 0, 0, 0, 0, 0).expect("file metadata");
+        let placeholder =
+            PlaceholderInfo::new(metadata, PlaceholderVersion::new([0; 128], [0; 128]));
+        let operation = runtime
+            .prepare_operation(
+                command.request_id(),
+                command.cancellation(),
+                VirtualizationContextRef::for_test(),
+                GuidValue::from_u128(1),
+                OsString::from("file.bin"),
+                0,
+                8192,
+                4096,
+                Ok(Some(placeholder)),
+            )
+            .expect("prepare hydration");
+
+        let (chunks, _) = operation.chunks.as_slices();
+        assert!(!chunks.is_empty(), "expected a non-empty first chunk slice");
+        assert!(chunks.len() >= 2, "expected at least two hydration chunks");
+        let cloned = operation.clone();
+        let (cloned_chunks, _) = cloned.chunks.as_slices();
+        assert!(
+            !cloned_chunks.is_empty(),
+            "clone must retain remaining chunks"
+        );
+        assert_eq!(cloned_chunks.len(), chunks.len());
+        assert_eq!(chunks.as_ptr(), cloned_chunks.as_ptr());
+    }
+
+    #[test]
     fn hydration_marks_only_the_first_chunk_as_new_admission() {
         let commands = Arc::new(CommandCoordinator::default());
         assert!(CommandCallbacks::callback_started(commands.as_ref(), 70));
@@ -382,12 +429,15 @@ mod tests {
             )
             .expect("prepare hydration");
 
-        let first_chunk = operation.chunks.pop_front().expect("first chunk");
-        let second_chunk = operation.chunks.pop_front().expect("second chunk");
-        assert!(operation.chunks.is_empty());
-
+        let first_chunk = operation.next_chunk().expect("first chunk");
         let first = operation.next_file_read_request(first_chunk);
+        let mut continuation = operation.clone();
+        let second_chunk = operation.next_chunk().expect("second chunk");
+        assert_eq!(continuation.next_chunk(), Some(second_chunk));
+        assert_eq!(operation.next_chunk(), None);
+        assert_eq!(continuation.next_chunk(), None);
         let second = operation.next_file_read_request(second_chunk);
+        let second_clone = continuation.next_file_read_request(second_chunk);
 
         assert_eq!(first.byte_offset(), 0);
         assert_eq!(first.length(), 4096);
@@ -395,5 +445,8 @@ mod tests {
         assert_eq!(second.byte_offset(), 4096);
         assert_eq!(second.length(), 4096);
         assert_eq!(second.admission(), FileReadAdmission::Continuation);
+        assert_eq!(second_clone.byte_offset(), 4096);
+        assert_eq!(second_clone.length(), 4096);
+        assert_eq!(second_clone.admission(), FileReadAdmission::Continuation);
     }
 }
