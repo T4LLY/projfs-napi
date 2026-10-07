@@ -15,7 +15,8 @@
     "measure:windows:callback-duplicates": "node tests/windows/run.mjs --measure-callback-duplicates",
     "build": "tsc -p tsconfig.build.json",
     "check": "npm run typecheck && npm run test:conformance",
-    "prepublishOnly": "npm run check && npm run build && npm run native:build"
+    "prepack": "npm run build && npm run native:build",
+    "prepublishOnly": "npm run check"
   },
   "napi": {
     "binaryName": "projfs_native"
