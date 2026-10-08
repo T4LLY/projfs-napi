@@ -1,6 +1,8 @@
 {
   "name": "@t4lly/projfs-napi",
   "version": "0.0.1",
+  "cpu": ["x64"],
+  "os": ["win32"],
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

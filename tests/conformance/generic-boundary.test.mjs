@@ -145,6 +145,10 @@ test("published package exposes built TypeScript and native addon artifacts", as
   assert.equal(packageJson.name, "@t4lly/projfs-napi");
   assert.equal(packageLock.name, packageJson.name);
   assert.equal(packageLock.packages[""].name, packageJson.name);
+  assert.deepEqual(packageJson.os, ["win32"]);
+  assert.deepEqual(packageJson.cpu, ["x64"]);
+  assert.deepEqual(packageLock.packages[""].os, packageJson.os);
+  assert.deepEqual(packageLock.packages[""].cpu, packageJson.cpu);
   assert.notEqual(packageJson.private, true);
   assert.equal(packageJson.types, "./dist/index.d.ts");
   assert.equal(packageJson.exports?.["."]?.import, "./dist/index.js");
