@@ -1,5 +1,5 @@
 {
-  "name": "@t4lly/projfs",
+  "name": "@t4lly/projfs-napi",
   "version": "0.0.1",
   "type": "module",
   "scripts": {

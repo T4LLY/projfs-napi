@@ -141,6 +141,10 @@ test("public examples stay on the public TypeScript boundary", async () => {
 
 test("published package exposes built TypeScript and native addon artifacts", async () => {
   const packageJson = JSON.parse(await readFile(packageUrl, "utf8"));
+  const packageLock = JSON.parse(await readFile(new URL("../../package-lock.json", import.meta.url), "utf8"));
+  assert.equal(packageJson.name, "@t4lly/projfs-napi");
+  assert.equal(packageLock.name, packageJson.name);
+  assert.equal(packageLock.packages[""].name, packageJson.name);
   assert.notEqual(packageJson.private, true);
   assert.equal(packageJson.types, "./dist/index.d.ts");
   assert.equal(packageJson.exports?.["."]?.import, "./dist/index.js");
