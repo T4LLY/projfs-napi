@@ -92,6 +92,7 @@ async function currentUserFullControlDescriptor() {
 
 async function assertEveryoneHasFullControl(path) {
   await runPowerShell(`
+    Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
     $acl = Get-Acl -LiteralPath $env:PROJFS_TEST_PATH
     $world = 'S-1-1-0'
     $full = [System.Security.AccessControl.FileSystemRights]::FullControl
