@@ -64,6 +64,12 @@ test("renamed unhydrated placeholder retains content when its original path is r
     });
 
     assert.deepEqual(await readFile(renamedPath), original);
+    // The rename leaves a ProjFS tombstone at the old name. Publication to
+    // the backing alone cannot make the replacement visible through it.
+    assert.deepEqual(
+      await provider.updateCachedItem("original.txt", replacementEntry, { allowTombstone: true }),
+      { applied: true },
+    );
     assert.deepEqual(await readFile(originalPath), replacement);
   } finally {
     await provider?.close();

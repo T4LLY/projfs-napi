@@ -70,7 +70,10 @@ async function runPowerShell(script, extraEnv = {}) {
     ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
     {
       encoding: "utf8",
-      env: { ...process.env, ...extraEnv },
+      env: Object.fromEntries(
+        Object.entries({ ...process.env, ...extraEnv })
+          .filter(([key]) => key.toLowerCase() !== "psmodulepath"),
+      ),
       windowsHide: true,
       maxBuffer: 1024 * 1024,
     },
