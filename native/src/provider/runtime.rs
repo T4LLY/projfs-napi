@@ -217,7 +217,7 @@ impl RequiredCallbacks for ProviderRuntime {
         // Capture once before metadata; every chunk uses this command's view.
         let hydration_backing = self
             .backing
-            .pin_hydration()
+            .pin_hydration_for_version(data.placeholder_version())
             .unwrap_or_else(|| Arc::clone(&self.backing));
         let context = data.context();
         let write_alignment = match context.instance_info() {

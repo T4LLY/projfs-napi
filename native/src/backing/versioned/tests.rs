@@ -499,10 +499,20 @@ fn c1_read(
     length: u32,
     admission: crate::backing::FileReadAdmission,
 ) -> Result<Vec<u8>, BackingError> {
+    c1_read_path(source, "data.bin", offset, length, admission)
+}
+
+fn c1_read_path(
+    source: &dyn BackingSource,
+    path: &str,
+    offset: u64,
+    length: u32,
+    admission: crate::backing::FileReadAdmission,
+) -> Result<Vec<u8>, BackingError> {
     use std::{sync::mpsc, time::Duration};
     let (tx, rx) = mpsc::channel();
     let dispatch = source.read_file(
-        FileReadRequest::new("data.bin", offset, length).with_admission(admission),
+        FileReadRequest::new(path, offset, length).with_admission(admission),
         BackingCompletion::new(move |result| tx.send(result).expect("read receiver alive")),
     );
     match dispatch {
@@ -818,5 +828,106 @@ fn hydration_pin_retains_snapshot_only_until_its_view_is_dropped() {
     assert!(
         weak.upgrade().is_none(),
         "pin must not create a snapshot cycle"
+    );
+}
+
+fn versioned_file(
+    path: &str,
+    source: PathBuf,
+    id: PlaceholderVersion,
+) -> NativeFileEntry {
+    NativeFileEntry::new(
+        path,
+        PlaceholderInfo::new(
+            EntryMetadata::new(EntryKind::File, 4, 0, 0, 0, 0, 0).expect("metadata"),
+            id,
+        ),
+        Some(source),
+    )
+}
+
+#[test]
+fn hydration_uses_original_content_after_rename_and_source_path_reuse() {
+    let _reads = C1_NATIVE_READ_TESTS.lock().expect("serialize native reads");
+    use crate::backing::FileReadAdmission::New;
+    let mut files = C1Sources::new();
+    let original_source = files.add(b'A', 4);
+    let replacement_source = files.add(b'B', 4);
+    let old_identity = version(17);
+    let newer_identity = version(33);
+    // The renamed item keeps its content identity, but publication changes
+    // the provider generation (ProviderID).
+    let renamed_identity = PlaceholderVersion::new([55; 128], [18; 128]);
+    let backing = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [versioned_file("original.txt", original_source.clone(), old_identity.clone())],
+    ).expect("original backing");
+    backing.apply_delta(NativeVersionedFileDelta {
+        base_generation: "g1".into(),
+        generation: "g2".into(),
+        changes: vec![
+            NativeVersionedFileChange::new("original.txt", Some(versioned_file(
+                "original.txt", replacement_source, newer_identity.clone(),
+            ))),
+            NativeVersionedFileChange::new("renamed.txt", Some(versioned_file(
+                "renamed.txt", original_source, renamed_identity,
+            ))),
+        ],
+    }).expect("publish renamed mapping");
+
+    let renamed_hydration = backing.pin_hydration_for_version(Some(old_identity))
+        .expect("pin placeholder identity");
+    let returned_metadata = match renamed_hydration.get_placeholder(
+        PlaceholderRequest::new("original.txt"),
+        BackingCompletion::new(|_| panic!("native placeholder should be inline")),
+    ) {
+        BackingDispatch::Complete(Ok(Some(info))) => info,
+        _ => panic!("renamed metadata was not resolved"),
+    };
+    assert_eq!(returned_metadata.metadata().file_size(), 4);
+    assert_eq!(
+        c1_read_path(renamed_hydration.as_ref(), "original.txt", 0, 4, New)
+            .expect("renamed original content"),
+        b"AAAA"
+    );
+    // A fresh placeholder at the reused name must get the replacement.
+    let replacement_hydration = backing.pin_hydration_for_version(Some(newer_identity))
+        .expect("pin replacement");
+    assert_eq!(
+        c1_read_path(replacement_hydration.as_ref(), "original.txt", 0, 4, New)
+            .expect("replacement content"),
+        b"BBBB"
+    );
+}
+
+#[test]
+fn hydration_refuses_ambiguous_or_missing_content_identity() {
+    let _reads = C1_NATIVE_READ_TESTS.lock().expect("serialize native reads");
+    use crate::backing::FileReadAdmission::New;
+    let mut files = C1Sources::new();
+    let newer_source = files.add(b'B', 4);
+    let alias_one = files.add(b'A', 4);
+    let alias_two = files.add(b'A', 4);
+    let backing = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [
+            versioned_file("original.txt", newer_source, version(33)),
+            versioned_file("alias-one.txt", alias_one, version(17)),
+            versioned_file("alias-two.txt", alias_two, version(17)),
+        ],
+    ).expect("conflicting content ID backing");
+    let ambiguous = backing.pin_hydration_for_version(Some(version(17)))
+        .expect("pin ambiguous identity");
+    assert_eq!(
+        c1_read_path(ambiguous.as_ref(), "original.txt", 0, 4, New)
+            .expect_err("conflicting sources must fail").kind(),
+        BackingErrorKind::InvalidData
+    );
+    let absent = backing.pin_hydration_for_version(Some(version(100)))
+        .expect("pin missing identity");
+    assert_eq!(
+        c1_read_path(absent.as_ref(), "original.txt", 0, 4, New)
+            .expect_err("missing identity must not read reused path").kind(),
+        BackingErrorKind::NotFound
     );
 }

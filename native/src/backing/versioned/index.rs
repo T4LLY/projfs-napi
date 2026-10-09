@@ -10,7 +10,12 @@ use im::HashMap;
 
 use crate::windows::compare_file_names;
 
-use super::{parse_virtual_path, VersionedEntry};
+use super::{parse_virtual_path, VersionedEntry, VersionedFileSnapshot};
+use crate::{
+    backing::{BackingError, BackingErrorKind},
+    namespace::EntryKind,
+    windows::PlaceholderVersion,
+};
 
 pub(super) fn resolve_path(
     children: &HashMap<PathBuf, Arc<Vec<Arc<VersionedEntry>>>>,
@@ -155,4 +160,43 @@ fn compare_paths(
             (None, None) => return Ordering::Equal,
         }
     }
+}
+
+pub(super) fn resolve_hydration_entry(
+    snapshot: &VersionedFileSnapshot,
+    path: &OsStr,
+    version: Option<&PlaceholderVersion>,
+) -> Result<Option<Arc<VersionedEntry>>, BackingError> {
+    let by_path = snapshot.resolve_request(path)?;
+    let Some(version) = version else {
+        return Ok(by_path);
+    };
+    if by_path.as_ref().is_some_and(|entry| {
+        entry.placeholder.version().same_content(version)
+    }) {
+        return Ok(by_path);
+    }
+
+    // ProjFS may report the old name after a rename. If it was reused,
+    // the immutable ContentID identifies the correct current source.
+    // Only mismatches take this O(entries) fallback.
+    let mut matching = snapshot.entries.values().filter(|entry| {
+        entry.placeholder.metadata().kind() == EntryKind::File
+            && entry.placeholder.version().same_content(version)
+    });
+    let candidate = matching.next().cloned();
+    if let Some(entry) = &candidate {
+        // Refuse conflicting physical sources for the same claimed identity.
+        if matching.any(|other| {
+            other.source_path != entry.source_path
+                || other.placeholder.metadata().file_size()
+                    != entry.placeholder.metadata().file_size()
+        }) {
+            return Err(BackingError::new(
+                BackingErrorKind::InvalidData,
+                "ambiguous projected ContentID for hydration",
+            ));
+        }
+    }
+    Ok(candidate)
 }

@@ -22,6 +22,16 @@ pub(crate) trait BackingSource: Send + Sync + 'static {
         None
     }
 
+    /// Prefer the identity of an existing on-disk placeholder when ProjFS
+    /// hydrates a renamed item using its original, now possibly reused path.
+    /// Other backing types retain their previous pinning behavior.
+    fn pin_hydration_for_version(
+        &self,
+        _version: Option<crate::windows::PlaceholderVersion>,
+    ) -> Option<Arc<dyn BackingSource>> {
+        self.pin_hydration()
+    }
+
     /// Maximum ranged file-read transfer this backing wants the hydration
     /// runtime to request at once. This is a source-specific tuning boundary,
     /// not a public API guarantee. The runtime may raise it to satisfy the

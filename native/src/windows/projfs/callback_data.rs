@@ -6,7 +6,7 @@ use windows_sys::Win32::Storage::ProjectedFileSystem::PRJ_NAMESPACE_VIRTUALIZATI
 
 use super::{
     context::VirtualizationContextRef,
-    types::GuidValue,
+    types::{GuidValue, PlaceholderVersion},
     wide::wide_ptr_to_os_string,
 };
 
@@ -36,6 +36,12 @@ impl CallbackData<'_> {
 
     pub(crate) fn file_path(self) -> Option<OsString> {
         wide_ptr_to_os_string(self.raw.FilePathName)
+    }
+
+    pub(crate) fn placeholder_version(self) -> Option<PlaceholderVersion> {
+        // The callback owns this pointer. Copy both IDs while it is valid;
+        // deferred hydration must never retain the borrowed Win32 buffer.
+        unsafe { self.raw.VersionInfo.as_ref() }.map(PlaceholderVersion::from_raw)
     }
 
     pub(crate) fn triggering_process_id(self) -> u32 {
@@ -68,5 +74,23 @@ pub(crate) struct SearchExpression<'a> {
 impl SearchExpression<'_> {
     pub(crate) fn to_os_string(self) -> Option<OsString> {
         wide_ptr_to_os_string(self.raw)
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+    use crate::windows::PlaceholderVersion;
+
+    #[test]
+    fn get_file_data_version_is_copied_from_callback_memory() {
+        let mut raw = PRJ_CALLBACK_DATA::default();
+        let expected = PlaceholderVersion::new([0x13; 128], [0x29; 128]);
+        let version = expected.to_raw();
+        raw.VersionInfo = &version as *const _ as _;
+        let value = CallbackData { raw: &raw }.placeholder_version();
+        assert_eq!(value, Some(expected));
+        raw.VersionInfo = std::ptr::null_mut();
+        assert_eq!(CallbackData { raw: &raw }.placeholder_version(), None);
     }
 }

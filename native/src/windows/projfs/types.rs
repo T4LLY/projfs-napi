@@ -77,6 +77,14 @@ impl PlaceholderVersion {
         }
     }
 
+    pub(crate) fn from_raw(raw: &PRJ_PLACEHOLDER_VERSION_INFO) -> Self {
+        Self::new(raw.ProviderID, raw.ContentID)
+    }
+
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.content_id == other.content_id
+    }
+
     pub(in crate::windows) fn to_raw(&self) -> PRJ_PLACEHOLDER_VERSION_INFO {
         PRJ_PLACEHOLDER_VERSION_INFO {
             ProviderID: self.provider_id,

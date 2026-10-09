@@ -10,12 +10,14 @@ use im::HashMap;
 
 mod index;
 use index::{
-    normalize_declared_path, parent_path, path_depth, resolve_components, resolve_path,
+    normalize_declared_path, parent_path, path_depth, resolve_components,
+    resolve_hydration_entry, resolve_path,
     sort_children, update_parent_children_batch, validate_unique_paths,
 };
 
 use crate::{
     namespace::{EntryKind, NamespaceEntry, PlaceholderInfo},
+    windows::PlaceholderVersion,
 };
 
 use super::{
@@ -81,8 +83,16 @@ impl NativeVersionedFileBacking {
 
 impl BackingSource for NativeVersionedFileBacking {
     fn pin_hydration(&self) -> Option<Arc<dyn BackingSource>> {
+        self.pin_hydration_for_version(None)
+    }
+
+    fn pin_hydration_for_version(
+        &self,
+        version: Option<PlaceholderVersion>,
+    ) -> Option<Arc<dyn BackingSource>> {
         Some(Arc::new(PinnedVersionedFileBacking {
             snapshot: self.current(),
+            requested_version: version,
         }))
     }
 
@@ -118,6 +128,7 @@ impl BackingSource for NativeVersionedFileBacking {
 /// Keeps generation mappings alive, not the caller-owned physical source files.
 struct PinnedVersionedFileBacking {
     snapshot: Arc<VersionedFileSnapshot>,
+    requested_version: Option<PlaceholderVersion>,
 }
 
 impl BackingSource for PinnedVersionedFileBacking {
@@ -130,7 +141,8 @@ impl BackingSource for PinnedVersionedFileBacking {
         request: PlaceholderRequest,
         _completion: BackingCompletion<Option<PlaceholderInfo>>,
     ) -> BackingDispatch<Option<PlaceholderInfo>> {
-        self.snapshot.dispatch_placeholder(request)
+        self.snapshot
+            .dispatch_placeholder_for_version(request, self.requested_version.as_ref())
     }
 
     fn enumerate_directory(
@@ -146,7 +158,8 @@ impl BackingSource for PinnedVersionedFileBacking {
         request: FileReadRequest,
         completion: BackingCompletion<FileData>,
     ) -> BackingDispatch<FileData> {
-        self.snapshot.dispatch_read(request, completion)
+        self.snapshot
+            .dispatch_read_for_version(request, completion, self.requested_version.as_ref())
     }
 }
 
@@ -155,7 +168,15 @@ impl VersionedFileSnapshot {
         &self,
         request: PlaceholderRequest,
     ) -> BackingDispatch<Option<PlaceholderInfo>> {
-        match self.resolve_request(request.path()) {
+        self.dispatch_placeholder_for_version(request, None)
+    }
+
+    fn dispatch_placeholder_for_version(
+        &self,
+        request: PlaceholderRequest,
+        version: Option<&PlaceholderVersion>,
+    ) -> BackingDispatch<Option<PlaceholderInfo>> {
+        match resolve_hydration_entry(self, request.path(), version) {
             Ok(entry) => BackingDispatch::complete(entry.map(|entry| entry.placeholder.clone())),
             Err(error) => BackingDispatch::fail(error),
         }
@@ -173,7 +194,16 @@ impl VersionedFileSnapshot {
         request: FileReadRequest,
         completion: BackingCompletion<FileData>,
     ) -> BackingDispatch<FileData> {
-        let entry = match self.resolve_request(request.path()) {
+        self.dispatch_read_for_version(request, completion, None)
+    }
+
+    fn dispatch_read_for_version(
+        &self,
+        request: FileReadRequest,
+        completion: BackingCompletion<FileData>,
+        version: Option<&PlaceholderVersion>,
+    ) -> BackingDispatch<FileData> {
+        let entry = match resolve_hydration_entry(self, request.path(), version) {
             Ok(Some(entry)) => entry,
             Ok(None) => {
                 return BackingDispatch::fail(BackingError::new(
