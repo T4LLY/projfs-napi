@@ -5,9 +5,9 @@ import {
   type NativeDiagnosticHandlerHandle,
   type NativeDiagnosticOperation,
   type NativeDiagnosticStage,
-  type NativeNotificationKind,
 } from "./native.js";
 import type { NotificationKind } from "./notifications.js";
+import { toPublicNotificationKind } from "./notifications.js";
 
 export type DiagnosticStage =
   | "nativeCallbackEntered"
@@ -159,26 +159,9 @@ function fromNativeDiagnosticEvent(event: NativeDiagnosticEvent): DiagnosticEven
     bufferFull: event.bufferFull,
     notificationKind: event.notificationKind === undefined
       ? undefined
-      : publicNotificationKind(event.notificationKind),
+      : toPublicNotificationKind(event.notificationKind),
     notificationMappingCount: event.notificationMappingCount,
     notificationMask: event.notificationMask,
     notificationCallbackRegistered: event.notificationCallbackRegistered,
   };
-}
-
-function publicNotificationKind(kind: NativeNotificationKind): NotificationKind {
-  switch (kind) {
-    case "FileOpened": return "fileOpened";
-    case "NewFileCreated": return "newFileCreated";
-    case "FileOverwritten": return "fileOverwritten";
-    case "PreDelete": return "preDelete";
-    case "PreRename": return "preRename";
-    case "PreSetHardlink": return "preSetHardlink";
-    case "FileRenamed": return "fileRenamed";
-    case "HardlinkCreated": return "hardlinkCreated";
-    case "FileHandleClosedNoModification": return "fileHandleClosedNoModification";
-    case "FileHandleClosedFileModified": return "fileHandleClosedFileModified";
-    case "FileHandleClosedFileDeleted": return "fileHandleClosedFileDeleted";
-    case "FilePreConvertToFull": return "filePreConvertToFull";
-  }
 }

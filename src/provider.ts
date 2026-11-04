@@ -120,15 +120,20 @@ class ProviderImpl implements Provider {
     this.#notificationObservationFailureCount = notificationObservationFailureCount;
   }
 
+  #requireNative(): NativeProviderHandle {
+    const native = this.#native;
+    if (native === undefined) {
+      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
+    }
+    return native;
+  }
+
   getNotificationObservationFailureCount(): bigint {
     return this.#notificationObservationFailureCount();
   }
 
   clearNegativePathCache(): number {
-    const native = this.#native;
-    if (native === undefined) {
-      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
-    }
+    const native = this.#requireNative();
     try {
       return native.clearNegativePathCache();
     } catch (error) {
@@ -137,10 +142,7 @@ class ProviderImpl implements Provider {
   }
 
   getInstanceInfo(): VirtualizationInstanceInfo {
-    const native = this.#native;
-    if (native === undefined) {
-      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
-    }
+    const native = this.#requireNative();
     try {
       const info = native.getInstanceInfo();
       if (!(info.instanceId instanceof Uint8Array) || info.instanceId.byteLength !== 16) {
@@ -163,10 +165,7 @@ class ProviderImpl implements Provider {
     entry: Entry,
     policy?: CachedItemMutationPolicy,
   ): Promise<CachedItemMutationResult> {
-    const native = this.#native;
-    if (native === undefined) {
-      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
-    }
+    const native = this.#requireNative();
     requireProviderRelativePath(path, "cached-item path");
     const nativePath = toNativeCachedItemPath(path);
     try {
@@ -185,10 +184,7 @@ class ProviderImpl implements Provider {
     path: string,
     policy?: CachedItemMutationPolicy,
   ): Promise<CachedItemMutationResult> {
-    const native = this.#native;
-    if (native === undefined) {
-      throw new ProjFsError("unavailable", "ProjFS provider is already closed");
-    }
+    const native = this.#requireNative();
     requireProviderRelativePath(path, "cached-item path");
     const nativePath = toNativeCachedItemPath(path);
     try {

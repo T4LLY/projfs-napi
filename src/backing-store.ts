@@ -13,6 +13,7 @@ import {
   type NativeNotificationMapping,
   type NativePlaceholderRequest,
   type NativeProviderHandle,
+  type NativeProviderStartOptions,
 } from "./native.js";
 
 export interface FileReadRequest {
@@ -54,6 +55,36 @@ export interface BackingStore {
   ) => StartedBackingStore;
 }
 
+/** Native backing handles share one provider-start signature. */
+export interface NativeProviderStarter {
+  startProvider(
+    root: string,
+    options: NativeProviderStartOptions,
+    notificationHandler?: NativeNotificationHandlerHandle,
+    notificationMappings?: NativeNotificationMapping[],
+    diagnosticHandler?: NativeDiagnosticHandlerHandle,
+  ): NativeProviderHandle;
+}
+
+/** Start a native provider from the shared backing-start options. */
+export function startNativeProvider(
+  native: NativeProviderStarter,
+  root: string,
+  options: BackingStartOptions,
+): NativeProviderHandle {
+  return native.startProvider(
+    root,
+    {
+      useNegativePathCache: options.useNegativePathCache,
+      poolThreadCount: options.poolThreadCount,
+      concurrentThreadCount: options.concurrentThreadCount,
+    },
+    options.notificationHandler,
+    options.notificationMappings,
+    options.diagnosticHandler,
+  );
+}
+
 export class CallbackBackingStore implements BackingStore {
   readonly #callbacks: CallbackBackingStoreCallbacks;
 
@@ -69,20 +100,9 @@ export class CallbackBackingStore implements BackingStore {
     );
     holder.nativeRef = new WeakRef(native);
 
-    const nativeOptions = {
-      useNegativePathCache: options.useNegativePathCache,
-      poolThreadCount: options.poolThreadCount,
-      concurrentThreadCount: options.concurrentThreadCount,
-    };
     let provider: NativeProviderHandle;
     try {
-      provider = native.startProvider(
-        root,
-        nativeOptions,
-        options.notificationHandler,
-        options.notificationMappings,
-        options.diagnosticHandler,
-      );
+      provider = startNativeProvider(native, root, options);
     } catch (error) {
       try {
         native.releaseEventLoop();

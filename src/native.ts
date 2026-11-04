@@ -323,7 +323,14 @@ function platformBinaryName(): string {
   return `projfs_native.win32-${process.arch}-msvc.node`;
 }
 
+let cachedBinding: NativeBinding | undefined;
+
 export function loadNativeBinding(): NativeBinding {
+  cachedBinding ??= requireNativeBinding();
+  return cachedBinding;
+}
+
+function requireNativeBinding(): NativeBinding {
   const candidates = [
     resolve(here, "../native", platformBinaryName()),
     resolve(here, "../native/projfs_native.node"),

@@ -57,37 +57,52 @@ export interface DirectoryEntry {
 }
 
 export function toNativeMetadata(metadata: EntryMetadata): NativeEntryMetadata {
+  if (metadata === null || typeof metadata !== "object") {
+    throw new ProjFsError("invalidArgument", "metadata must be an object");
+  }
   const kind = metadata.kind;
   if (kind !== "file" && kind !== "directory") {
     throw new ProjFsError("invalidArgument", 'metadata.kind must be "file" or "directory"');
   }
-  if (kind === "directory" && metadata.fileSize !== 0n) {
-    throw new ProjFsError("invalidArgument", "directory fileSize must be 0");
-  }
-  if (metadata.fileSize < 0n || metadata.fileSize > BigInt("9223372036854775807")) {
+  const fileSize = signedI64(metadata.fileSize, "fileSize");
+  if (fileSize < 0n) {
     throw new ProjFsError("invalidArgument", "fileSize must fit the ProjFS signed 64-bit field");
   }
-  for (const [name, value] of [
-    ["creationTime", metadata.creationTime],
-    ["lastAccessTime", metadata.lastAccessTime],
-    ["lastWriteTime", metadata.lastWriteTime],
-    ["changeTime", metadata.changeTime],
-  ] as const) {
-    if (value < -(1n << 63n) || value > (1n << 63n) - 1n) {
-      throw new ProjFsError("invalidArgument", `${name} must be a signed 64-bit integer`);
-    }
+  if (kind === "directory" && fileSize !== 0n) {
+    throw new ProjFsError("invalidArgument", "directory fileSize must be 0");
   }
-  if (!Number.isInteger(metadata.fileAttributes) || metadata.fileAttributes < 0 || metadata.fileAttributes > 0xffff_ffff) {
+  const fileAttributes = metadata.fileAttributes;
+  if (!Number.isInteger(fileAttributes) || fileAttributes < 0 || fileAttributes > 0xffff_ffff) {
     throw new ProjFsError("invalidArgument", "fileAttributes must be an unsigned 32-bit integer");
   }
   return {
     isDirectory: kind === "directory",
-    fileSize: metadata.fileSize,
-    creationTime: metadata.creationTime,
-    lastAccessTime: metadata.lastAccessTime,
-    lastWriteTime: metadata.lastWriteTime,
-    changeTime: metadata.changeTime,
-    fileAttributes: metadata.fileAttributes,
+    fileSize,
+    creationTime: signedI64(metadata.creationTime, "creationTime"),
+    lastAccessTime: signedI64(metadata.lastAccessTime, "lastAccessTime"),
+    lastWriteTime: signedI64(metadata.lastWriteTime, "lastWriteTime"),
+    changeTime: signedI64(metadata.changeTime, "changeTime"),
+    fileAttributes,
+  };
+}
+
+/** Deep-copy an entry so later caller mutation cannot change retained backing state. */
+export function cloneEntry(entry: Entry): Entry {
+  return {
+    ...entry,
+    metadata: { ...entry.metadata },
+    version: {
+      providerId: Uint8Array.from(entry.version.providerId),
+      contentId: Uint8Array.from(entry.version.contentId),
+    },
+    extendedAttributes: entry.extendedAttributes?.map((attribute) => ({
+      ...attribute,
+      value: Uint8Array.from(attribute.value),
+    })),
+    securityDescriptor: entry.securityDescriptor === undefined
+      ? undefined
+      : Uint8Array.from(entry.securityDescriptor),
+    alternateDataStreams: entry.alternateDataStreams?.map((stream) => ({ ...stream })),
   };
 }
 
@@ -125,6 +140,11 @@ export function toNativeDirectoryEntry(entry: DirectoryEntry): NativeNamespaceEn
   };
 }
 
+const NON_ASCII = /[^\x00-\x7f]/u;
+const FORBIDDEN_EA_NAME_CHARACTER = /[\x00-\x1f\\/:*?"<>|,+=\[\];]/u;
+const I64_MIN = -(1n << 63n);
+const I64_MAX = (1n << 63n) - 1n;
+
 function toNativeExtendedAttributes(
   attributes: readonly ExtendedAttribute[] | undefined,
 ): NativePlaceholderInfo["extendedAttributes"] {
@@ -135,11 +155,10 @@ function toNativeExtendedAttributes(
     if (attribute.name.length >= 255) {
       throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name must be shorter than 255 ASCII bytes`);
     }
-    const invalid = /[\x00-\x1f\\/:*?"<>|,+=\[\];]/u;
-    if ([...attribute.name].some((character) => character.codePointAt(0)! > 0x7f)) {
+    if (NON_ASCII.test(attribute.name)) {
       throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name must contain only ASCII characters`);
     }
-    if (invalid.test(attribute.name)) {
+    if (FORBIDDEN_EA_NAME_CHARACTER.test(attribute.name)) {
       throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name contains a character forbidden by FILE_FULL_EA_INFORMATION`);
     }
     if (attribute.required !== undefined && typeof attribute.required !== "boolean") {
@@ -185,8 +204,15 @@ function bytes(value: Uint8Array, field: string): Buffer {
   return Buffer.from(value);
 }
 
+function signedI64(value: bigint, field: string): bigint {
+  if (typeof value !== "bigint" || value < I64_MIN || value > I64_MAX) {
+    throw new ProjFsError("invalidArgument", `${field} must be a signed 64-bit bigint`);
+  }
+  return value;
+}
+
 function nonNegativeI64(value: bigint, field: string): bigint {
-  if (typeof value !== "bigint" || value < 0n || value > (1n << 63n) - 1n) {
+  if (typeof value !== "bigint" || value < 0n || value > I64_MAX) {
     throw new ProjFsError("invalidArgument", `${field} must be a non-negative signed 64-bit integer`);
   }
   return value;

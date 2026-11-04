@@ -246,7 +246,7 @@ function completeNative(
 
 function fromNativeNotification(request: NativeNotificationRequest): Notification {
   return {
-    kind: publicKinds[request.kind],
+    kind: toPublicNotificationKind(request.kind),
     path: request.path,
     destinationPath: request.destinationPath,
     isDirectory: request.isDirectory,
@@ -324,11 +324,15 @@ function toNativeKinds(
   if (!Array.isArray(kinds)) {
     throw new ProjFsError("invalidArgument", `${field} must be an array or suppress`);
   }
-  return (kinds as readonly NotificationKind[]).map((kind) => {
-    const native = nativeKinds[kind];
-    if (native === undefined) {
+  return kinds.map((kind) => {
+    // Own-property check: inherited keys such as "toString" are not notification kinds.
+    if (typeof kind !== "string" || !Object.hasOwn(nativeKinds, kind)) {
       throw new ProjFsError("invalidArgument", `${field} contains an unknown notification kind`);
     }
-    return native;
+    return nativeKinds[kind as NotificationKind];
   });
+}
+
+export function toPublicNotificationKind(kind: NativeNotificationKind): NotificationKind {
+  return publicKinds[kind];
 }

@@ -1,7 +1,7 @@
 import type { BackingStartOptions, BackingStore, StartedBackingStore } from "./backing-store.js";
-import { startBackingStore } from "./backing-store.js";
+import { startBackingStore, startNativeProvider } from "./backing-store.js";
 import type { Entry } from "./entry.js";
-import { toNativePlaceholder } from "./entry.js";
+import { cloneEntry, toNativePlaceholder } from "./entry.js";
 import { ProjFsError } from "./errors.js";
 import {
   loadNativeBinding,
@@ -50,7 +50,7 @@ export class VersionedFileBackingStore implements BackingStore {
     requireGeneration(snapshot.generation, "snapshot generation");
     this.#snapshot = {
       generation: snapshot.generation,
-      entries: snapshot.entries.map(cloneEntry),
+      entries: snapshot.entries.map(cloneVersionedEntry),
     };
   }
 
@@ -77,12 +77,17 @@ export class VersionedFileBackingStore implements BackingStore {
     if (delta.generation === delta.baseGeneration) {
       throw new ProjFsError("invalidData", "versioned file generation must advance");
     }
+    if (!Array.isArray(delta.changes)) {
+      throw new ProjFsError("invalidArgument", "delta changes must be an array");
+    }
+    // Convert before the native call so argument validation keeps its own error code.
+    const changes = delta.changes.map(toNativeChange);
 
     try {
       native.applyDelta({
         baseGeneration: delta.baseGeneration,
         generation: delta.generation,
-        changes: delta.changes.map(toNativeChange),
+        changes,
       });
     } catch (error) {
       throw new ProjFsError(
@@ -100,43 +105,17 @@ export class VersionedFileBackingStore implements BackingStore {
       this.#snapshot.entries.map(toNativeEntry),
     );
     this.#native = native;
-    const nativeOptions = {
-      useNegativePathCache: options.useNegativePathCache,
-      poolThreadCount: options.poolThreadCount,
-      concurrentThreadCount: options.concurrentThreadCount,
-    };
     return {
-      provider: native.startProvider(
-        root,
-        nativeOptions,
-        options.notificationHandler,
-        options.notificationMappings,
-        options.diagnosticHandler,
-      ),
+      provider: startNativeProvider(native, root, options),
       retain: native,
     };
   }
 }
 
-function cloneEntry(value: VersionedFileBackingEntry): VersionedFileBackingEntry {
+function cloneVersionedEntry(value: VersionedFileBackingEntry): VersionedFileBackingEntry {
   return {
     path: value.path,
-    entry: {
-      ...value.entry,
-      metadata: { ...value.entry.metadata },
-      version: {
-        providerId: Uint8Array.from(value.entry.version.providerId),
-        contentId: Uint8Array.from(value.entry.version.contentId),
-      },
-      extendedAttributes: value.entry.extendedAttributes?.map((attribute) => ({
-        ...attribute,
-        value: Uint8Array.from(attribute.value),
-      })),
-      securityDescriptor: value.entry.securityDescriptor === undefined
-        ? undefined
-        : Uint8Array.from(value.entry.securityDescriptor),
-      alternateDataStreams: value.entry.alternateDataStreams?.map((stream) => ({ ...stream })),
-    },
+    entry: cloneEntry(value.entry),
     sourcePath: value.sourcePath,
   };
 }
