@@ -5,3 +5,7 @@ native/*.node
 native/*.dll
 native/*.pdb
 *.tsbuildinfo
+.patch-applied
+.patch-failed
+dist
+projFS.code-workspace
