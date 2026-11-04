@@ -169,20 +169,21 @@ pub(crate) fn start_virtualizing(
             );
         }
     }
-    let mut start_options = PRJ_STARTVIRTUALIZING_OPTIONS::default();
-    start_options.Flags = if options.use_negative_path_cache {
-        PRJ_FLAG_USE_NEGATIVE_PATH_CACHE
-    } else {
-        PRJ_FLAG_NONE
+    let start_options = PRJ_STARTVIRTUALIZING_OPTIONS {
+        Flags: if options.use_negative_path_cache {
+            PRJ_FLAG_USE_NEGATIVE_PATH_CACHE
+        } else {
+            PRJ_FLAG_NONE
+        },
+        PoolThreadCount: options.pool_thread_count,
+        ConcurrentThreadCount: options.concurrent_thread_count,
+        NotificationMappings: if notification_mapping_storage.is_empty() {
+            null_mut()
+        } else {
+            notification_mapping_storage.as_mut_ptr()
+        },
+        NotificationMappingsCount: notification_mapping_count,
     };
-    start_options.PoolThreadCount = options.pool_thread_count;
-    start_options.ConcurrentThreadCount = options.concurrent_thread_count;
-    start_options.NotificationMappings = if notification_mapping_storage.is_empty() {
-        null_mut()
-    } else {
-        notification_mapping_storage.as_mut_ptr()
-    };
-    start_options.NotificationMappingsCount = notification_mapping_count;
     let start_options_ptr = if options.is_default() && notification_mapping_storage.is_empty() {
         null()
     } else {

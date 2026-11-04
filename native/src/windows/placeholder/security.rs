@@ -49,7 +49,7 @@ fn validate_relative_offset(
 ) -> std::result::Result<(), PlaceholderVariableDataError> {
     if offset < SECURITY_DESCRIPTOR_RELATIVE_SIZE
         || offset >= descriptor.len()
-        || offset % size_of::<u32>() != 0
+        || !offset.is_multiple_of(size_of::<u32>())
     {
         return Err(PlaceholderVariableDataError::SecurityDescriptorOffsetOutOfRange);
     }

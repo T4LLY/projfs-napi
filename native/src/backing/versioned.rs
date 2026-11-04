@@ -26,6 +26,9 @@ use super::{
     DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
 };
 
+/// Child changes grouped under one parent directory while applying a delta.
+type ParentBatch = (PathBuf, Vec<(PathBuf, Option<Arc<VersionedEntry>>)>);
+
 #[derive(Clone, Debug)]
 pub(crate) struct NativeVersionedFileChange {
     path: PathBuf,
@@ -239,6 +242,8 @@ struct VersionedFileSnapshot {
 }
 
 impl VersionedFileSnapshot {
+    // Explicit span drops end perf-trace spans; without the feature the span is a unit type.
+    #[cfg_attr(not(feature = "perf-trace"), allow(clippy::drop_non_drop))]
     fn build(
         generation: String,
         entries: impl IntoIterator<Item = NativeFileEntry>,
@@ -416,8 +421,7 @@ impl VersionedFileSnapshot {
                 end += 1;
             }
 
-            let mut parent_batches: Vec<(PathBuf, Vec<(PathBuf, Option<Arc<VersionedEntry>>)>)> =
-                Vec::new();
+            let mut parent_batches: Vec<ParentBatch> = Vec::new();
             let mut batch_indices = StdHashMap::new();
             for change in &deletes[cursor..end] {
                 let Change::Delete(path) = change else { unreachable!() };
@@ -474,8 +478,7 @@ impl VersionedFileSnapshot {
                 end += 1;
             }
 
-            let mut parent_batches: Vec<(PathBuf, Vec<(PathBuf, Option<Arc<VersionedEntry>>)>)> =
-                Vec::new();
+            let mut parent_batches: Vec<ParentBatch> = Vec::new();
             let mut batch_indices = StdHashMap::new();
             for change in &upserts[cursor..end] {
                 let Change::Upsert(path, entry) = change else { unreachable!() };

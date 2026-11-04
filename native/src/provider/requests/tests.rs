@@ -564,14 +564,13 @@
         assert_panic_payload(panic, "completion-panic");
         assert_eq!(completion_calls.get(), 1);
         assert_panic_claim_abandoned(&coordinator, &command, 62);
-        assert_eq!(
-            coordinator
+        assert!(
+            !coordinator
                 .complete_native(command.request_id(), |_context, _command_id| {
                     completion_calls.set(completion_calls.get() + 1);
                     Ok(())
                 })
                 .expect("retired command does not invoke completion"),
-            false,
         );
         assert_eq!(completion_calls.get(), 1);
         coordinator.begin_shutdown();

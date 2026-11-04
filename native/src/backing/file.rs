@@ -195,7 +195,7 @@ impl NativeFileBacking {
             ) {
                 Ok(ordering) => ordering,
                 Err(error) => {
-                    comparison_error.get_or_insert_with(|| (error, *left));
+                    comparison_error.get_or_insert((error, *left));
                     Ordering::Equal
                 }
             }

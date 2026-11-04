@@ -147,7 +147,7 @@ fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<ExecutorJob>>>) {
         // A panic in one submitted operation must not permanently shrink the
         // worker set. Each caller remains responsible for its own normal error
         // and deferred-completion boundary.
-        let _ = catch_unwind(AssertUnwindSafe(|| job()));
+        let _ = catch_unwind(AssertUnwindSafe(job));
     }
 }
 
