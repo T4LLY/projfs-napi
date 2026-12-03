@@ -425,10 +425,14 @@ impl CommandCoordinator {
         let invalid = HResult::from_win32(ERROR_INVALID_PARAMETER);
 
         if result != pending {
-            if let Some(mut record) = state.remove_command(command_id) {
-                let _ = record.cancel();
-            }
+            let retirement = state
+                .remove_command(command_id)
+                .and_then(|mut record| record.cancel());
             self.changed.notify_all();
+            drop(state);
+            if let Some(retirement) = retirement {
+                retirement.retire();
+            }
             return result;
         }
 
@@ -444,8 +448,14 @@ impl CommandCoordinator {
                 pending
             }
             PendingTransition::Retire => {
-                state.remove_command(command_id);
+                let retirement = state
+                    .remove_command(command_id)
+                    .and_then(|mut record| record.cancel());
                 self.changed.notify_all();
+                drop(state);
+                if let Some(retirement) = retirement {
+                    retirement.retire();
+                }
                 // The cancel callback means the originating I/O is already over;
                 // keeping ERROR_IO_PENDING avoids issuing a second completion.
                 pending

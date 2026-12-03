@@ -46,3 +46,9 @@ function rejectInteriorNul(value: string, field: string): void {
     throw new ProjFsError("invalidArgument", `${field} must not contain NUL characters`);
   }
 }
+
+export function requireOptionalSourcePath(value: unknown): void {
+  if (value !== undefined && (typeof value !== "string" || value.length === 0 || value.includes("\0"))) {
+    throw new ProjFsError("invalidArgument", "sourcePath must be a non-empty string without NUL characters");
+  }
+}

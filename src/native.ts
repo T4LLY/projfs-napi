@@ -1,3 +1,6 @@
+/// <reference types="node" preserve="true" />
+
+import type { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -315,7 +318,7 @@ interface NativeBinding {
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 const NATIVE_API_VERSION = 16;
-const NATIVE_PACKAGE_VERSION = "0.0.6";
+const NATIVE_PACKAGE_VERSION = "0.0.7";
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
@@ -338,10 +341,18 @@ function requireNativeBinding(): NativeBinding {
     resolve(here, "../native/projfs_native.node"),
   ];
 
-  let lastError: unknown;
+  const errors: Error[] = [];
+  let loadFailure: Error | undefined;
   for (const candidate of candidates) {
+    let resolved: string;
     try {
-      const binding = require(candidate) as NativeBinding;
+      resolved = require.resolve(candidate);
+    } catch (error) {
+      errors.push(new Error(`Unable to resolve ${candidate}`, { cause: error }));
+      continue;
+    }
+    try {
+      const binding = require(resolved) as NativeBinding;
       if (binding.nativeApiVersion() !== NATIVE_API_VERSION) {
         throw new Error("Unsupported ProjFS native API version");
       }
@@ -350,9 +361,12 @@ function requireNativeBinding(): NativeBinding {
       }
       return binding;
     } catch (error) {
-      lastError = error;
+      const failure = new Error(`Unable to load ${candidate}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      errors.push(failure);
+      loadFailure ??= failure;
     }
   }
 
-  throw new Error("Unable to load the ProjFS native addon", { cause: lastError });
+  const primary = loadFailure ?? errors[0];
+  throw new AggregateError(errors, `Unable to load the ProjFS native addon: ${primary.message}`, { cause: primary });
 }

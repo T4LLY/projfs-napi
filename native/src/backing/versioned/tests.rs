@@ -1255,3 +1255,21 @@ fn later_hydration_respects_placeholder_identity_after_publication() {
         b"BBBB"
     );
 }
+
+#[test]
+fn build_and_delta_reject_invalid_raw_projected_paths() {
+    for path in ["bad\0name", "parent\\.\\child", "parent/./child"] {
+        let entries = [directory("parent"), directory(path)];
+        assert!(NativeVersionedFileBacking::build("g1".into(), entries).is_err());
+        let entries = [directory("parent"), directory("parent/child")];
+        let backing = NativeVersionedFileBacking::build("g1".into(), entries).unwrap();
+        assert!(backing
+            .apply_delta(NativeVersionedFileDelta {
+                base_generation: "g1".into(),
+                generation: "g2".into(),
+                changes: vec![NativeVersionedFileChange::new(path, Some(directory(path)))],
+            })
+            .is_err());
+        assert_eq!(backing.generation(), "g1");
+    }
+}

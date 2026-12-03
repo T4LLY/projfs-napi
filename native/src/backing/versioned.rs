@@ -24,7 +24,8 @@ use crate::{
 };
 
 use super::{
-    file::{io, parse_virtual_path, source_validation, NativeFileEntry},
+    file::{io, source_validation, NativeFileEntry},
+    virtual_path::parse_virtual_path,
     BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
     DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
 };

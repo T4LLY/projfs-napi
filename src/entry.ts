@@ -1,9 +1,12 @@
+import { Buffer } from "node:buffer";
+
 import type {
   NativeEntryMetadata,
   NativeNamespaceEntry,
   NativePlaceholderInfo,
 } from "./native.js";
 import { ProjFsError } from "./errors.js";
+import { mapDense, requireObject } from "./input-validation.js";
 
 export type EntryKind = "file" | "directory";
 
@@ -57,9 +60,7 @@ export interface DirectoryEntry {
 }
 
 export function toNativeMetadata(metadata: EntryMetadata): NativeEntryMetadata {
-  if (metadata === null || typeof metadata !== "object") {
-    throw new ProjFsError("invalidArgument", "metadata must be an object");
-  }
+  requireObject(metadata, "metadata");
   const kind = metadata.kind;
   if (kind !== "file" && kind !== "directory") {
     throw new ProjFsError("invalidArgument", 'metadata.kind must be "file" or "directory"');
@@ -88,6 +89,9 @@ export function toNativeMetadata(metadata: EntryMetadata): NativeEntryMetadata {
 
 /** Deep-copy an entry so later caller mutation cannot change retained backing state. */
 export function cloneEntry(entry: Entry): Entry {
+  requireObject(entry, "entry");
+  requireObject(entry.metadata, "metadata");
+  requireObject(entry.version, "version");
   return {
     ...entry,
     metadata: { ...entry.metadata },
@@ -95,14 +99,22 @@ export function cloneEntry(entry: Entry): Entry {
       providerId: Uint8Array.from(checkedId(entry.version.providerId, "providerId")),
       contentId: Uint8Array.from(checkedId(entry.version.contentId, "contentId")),
     },
-    extendedAttributes: entry.extendedAttributes?.map((attribute, index) => ({
-      ...attribute,
-      value: Uint8Array.from(checkedBytes(attribute.value, `extendedAttributes[${index}].value`)),
-    })),
+    extendedAttributes: entry.extendedAttributes === undefined ? undefined
+      : mapDense(entry.extendedAttributes, "extendedAttributes", (attribute, index) => {
+        requireObject(attribute, `extendedAttributes[${index}]`);
+        return {
+          ...attribute,
+          value: Uint8Array.from(checkedBytes(attribute.value, `extendedAttributes[${index}].value`)),
+        };
+      }),
     securityDescriptor: entry.securityDescriptor === undefined
       ? undefined
       : Uint8Array.from(checkedBytes(entry.securityDescriptor, "securityDescriptor")),
-    alternateDataStreams: entry.alternateDataStreams?.map((stream) => ({ ...stream })),
+    alternateDataStreams: entry.alternateDataStreams === undefined ? undefined
+      : mapDense(entry.alternateDataStreams, "alternateDataStreams", (stream, index) => {
+        requireObject(stream, `alternateDataStreams[${index}]`);
+        return { ...stream };
+      }),
   };
 }
 
@@ -110,6 +122,7 @@ export function toNativePlaceholderVersion(version: PlaceholderVersion): {
   providerId: Buffer;
   contentId: Buffer;
 } {
+  requireObject(version, "version");
   return {
     providerId: exactId(version.providerId, "providerId"),
     contentId: exactId(version.contentId, "contentId"),
@@ -117,6 +130,10 @@ export function toNativePlaceholderVersion(version: PlaceholderVersion): {
 }
 
 export function toNativePlaceholder(entry: Entry): NativePlaceholderInfo {
+  requireObject(entry, "entry");
+  if (entry.symlinkTarget !== undefined && typeof entry.symlinkTarget !== "string") {
+    throw new ProjFsError("invalidArgument", "symlinkTarget must be a string");
+  }
   return {
     metadata: toNativeMetadata(entry.metadata),
     ...toNativePlaceholderVersion(entry.version),
@@ -148,7 +165,8 @@ const I64_MAX = (1n << 63n) - 1n;
 function toNativeExtendedAttributes(
   attributes: readonly ExtendedAttribute[] | undefined,
 ): NativePlaceholderInfo["extendedAttributes"] {
-  return attributes?.map((attribute, index) => {
+  return attributes === undefined ? undefined : mapDense(attributes, "extendedAttributes", (attribute, index) => {
+    requireObject(attribute, `extendedAttributes[${index}]`);
     if (typeof attribute.name !== "string" || attribute.name.length === 0) {
       throw new ProjFsError("invalidArgument", `extendedAttributes[${index}].name must not be empty`);
     }
@@ -179,7 +197,8 @@ function toNativeExtendedAttributes(
 function toNativeAlternateDataStreams(
   streams: readonly AlternateDataStream[] | undefined,
 ): NativePlaceholderInfo["alternateDataStreams"] {
-  return streams?.map((stream, index) => {
+  return streams === undefined ? undefined : mapDense(streams, "alternateDataStreams", (stream, index) => {
+    requireObject(stream, `alternateDataStreams[${index}]`);
     if (typeof stream.name !== "string" || stream.name.length === 0) {
       throw new ProjFsError("invalidArgument", `alternateDataStreams[${index}].name must not be empty`);
     }

@@ -3,6 +3,8 @@ import { startBackingStore, startNativeProvider } from "./backing-store.js";
 import type { Entry } from "./entry.js";
 import { cloneEntry, toNativePlaceholder } from "./entry.js";
 import { loadNativeBinding } from "./native.js";
+import { mapDense, requireObject } from "./input-validation.js";
+import { requireOptionalSourcePath, requireProviderRelativePath } from "./path-contracts.js";
 
 export interface FileBackingEntry {
   readonly path: string;
@@ -15,11 +17,16 @@ export class FileBackingStore implements BackingStore {
   readonly #entries: readonly FileBackingEntry[];
 
   constructor(entries: readonly FileBackingEntry[]) {
-    this.#entries = entries.map((entry) => ({
-      path: entry.path,
-      entry: cloneEntry(entry.entry),
-      sourcePath: entry.sourcePath,
-    }));
+    this.#entries = mapDense(entries, "backing entries", (entry) => {
+      requireObject(entry, "backing entry");
+      requireProviderRelativePath(entry.path, "backing entry path");
+      requireOptionalSourcePath(entry.sourcePath);
+      return {
+        path: entry.path,
+        entry: cloneEntry(entry.entry),
+        sourcePath: entry.sourcePath,
+      };
+    });
   }
 
   [startBackingStore](root: string, options: BackingStartOptions): StartedBackingStore {

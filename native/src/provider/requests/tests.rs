@@ -135,16 +135,53 @@ fn cancellation_before_async_registration_is_not_lost() {
 
 #[test]
 fn registered_command_is_retired_when_callback_returns_synchronously() {
-    let coordinator = CommandCoordinator::default();
-    started(&coordinator, 16);
-    let command = coordinator.register_async(fake_data(16)).expect("register");
-    let success = HResult::new(0);
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
-    assert_eq!(
-        CommandCallbacks::callback_finished(&coordinator, 16, success),
-        success
-    );
-    assert!(coordinator.claim_completion(command.request_id()).is_none());
+    for result in [
+        HResult::new(0),
+        HResult::from_win32(ERROR_INVALID_PARAMETER),
+    ] {
+        let coordinator = Arc::new(CommandCoordinator::default());
+        started(&coordinator, 16);
+        let command = coordinator.register_async(fake_data(16)).expect("register");
+        let retired = Arc::new(AtomicUsize::new(0));
+        let retired_sink = retired.clone();
+        let registry = coordinator.clone();
+        coordinator.replace_backing_retirement(
+            command.request_id(),
+            Some(BackingRetirement::new(move || {
+                assert!(registry.state.try_lock().is_ok());
+                retired_sink.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+
+        assert_eq!(
+            CommandCallbacks::callback_finished(&*coordinator, 16, result),
+            result
+        );
+        assert!(command.cancellation().is_cancelled());
+        assert!(coordinator.claim_completion(command.request_id()).is_none());
+        assert_registry_indexes_consistent(&coordinator);
+        assert_eq!(retired.load(Ordering::SeqCst), 1);
+        coordinator.begin_shutdown();
+        coordinator.finish_shutdown();
+        assert_eq!(retired.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn shutdown_clears_early_cancellations_and_ignores_late_unknown_ids() {
+    let coordinator = CommandCoordinator::default();
+    CommandCallbacks::cancel_command(&coordinator, 17);
+    assert!(coordinator.lock().early_cancellations.contains(&17));
+    coordinator.begin_shutdown();
+    CommandCallbacks::cancel_command(&coordinator, 18);
+    coordinator.finish_shutdown();
+    CommandCallbacks::cancel_command(&coordinator, 19);
+    assert!(coordinator.lock().early_cancellations.is_empty());
 }
 
 #[test]

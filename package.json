@@ -1,6 +1,6 @@
 {
   "name": "@t4lly/projfs-napi",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "cpu": ["x64"],
   "os": ["win32"],
   "type": "module",
@@ -24,9 +24,11 @@
   "napi": {
     "binaryName": "projfs_native"
   },
+  "dependencies": {
+    "@types/node": "^22.0.0"
+  },
   "devDependencies": {
     "@napi-rs/cli": "^3.9.1",
-    "@types/node": "^22.0.0",
     "typescript": "^5.8.0"
   },
   "types": "./dist/index.d.ts",

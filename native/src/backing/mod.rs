@@ -4,6 +4,7 @@ use crate::namespace::{NamespaceEntry, PlaceholderInfo};
 
 mod file;
 mod versioned;
+mod virtual_path;
 
 pub(crate) use file::{NativeFileBacking, NativeFileEntry};
 pub(crate) use versioned::{

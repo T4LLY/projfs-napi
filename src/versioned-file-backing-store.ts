@@ -3,6 +3,8 @@ import { startBackingStore, startNativeProvider } from "./backing-store.js";
 import type { Entry } from "./entry.js";
 import { cloneEntry, toNativePlaceholder } from "./entry.js";
 import { ProjFsError } from "./errors.js";
+import { mapDense, requireObject } from "./input-validation.js";
+import { requireOptionalSourcePath, requireProviderRelativePath } from "./path-contracts.js";
 import {
   loadNativeBinding,
   type NativeVersionedFileBackingChange,
@@ -49,11 +51,12 @@ export class VersionedFileBackingStore implements BackingStore {
   #state: { snapshot: VersionedFileBackingSnapshot } | { native: NativeVersionedFileBackingHandle };
 
   constructor(snapshot: VersionedFileBackingSnapshot) {
+    requireObject(snapshot, "snapshot");
     requireGeneration(snapshot.generation, "snapshot generation");
     this.#state = {
       snapshot: {
         generation: snapshot.generation,
-        entries: snapshot.entries.map(cloneVersionedEntry),
+        entries: mapDense(snapshot.entries, "snapshot entries", cloneVersionedEntry),
       },
     };
   }
@@ -73,6 +76,7 @@ export class VersionedFileBackingStore implements BackingStore {
       );
     }
     const native = state.native;
+    requireObject(delta, "delta");
     requireGeneration(delta.baseGeneration, "delta baseGeneration");
     requireGeneration(delta.generation, "delta generation");
     if (delta.baseGeneration !== native.generation) {
@@ -84,11 +88,8 @@ export class VersionedFileBackingStore implements BackingStore {
     if (delta.generation === delta.baseGeneration) {
       throw new ProjFsError("invalidData", "versioned file generation must advance");
     }
-    if (!Array.isArray(delta.changes)) {
-      throw new ProjFsError("invalidArgument", "delta changes must be an array");
-    }
     // Convert before the native call so argument validation keeps its own error code.
-    const changes = delta.changes.map(toNativeChange);
+    const changes = mapDense(delta.changes, "delta changes", toNativeChange);
 
     try {
       native.applyDelta({
@@ -121,6 +122,9 @@ export class VersionedFileBackingStore implements BackingStore {
 }
 
 function cloneVersionedEntry(value: VersionedFileBackingEntry): VersionedFileBackingEntry {
+  requireObject(value, "snapshot entry");
+  requireProviderRelativePath(value.path, "snapshot entry path");
+  requireOptionalSourcePath(value.sourcePath);
   return {
     path: value.path,
     entry: cloneEntry(value.entry),
@@ -137,9 +141,13 @@ function toNativeEntry(value: VersionedFileBackingEntry) {
 }
 
 function toNativeChange(change: VersionedFileBackingChange): NativeVersionedFileBackingChange {
+  requireObject(change, "delta change");
+  requireProviderRelativePath(change.path, "delta change path");
   if (change.value === undefined) {
     return { path: change.path };
   }
+  requireObject(change.value, "delta change value");
+  requireOptionalSourcePath(change.value.sourcePath);
   return {
     path: change.path,
     entry: {

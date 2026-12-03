@@ -2,7 +2,7 @@ use std::{
     cmp::Ordering,
     ffi::{OsStr, OsString},
     fmt,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
 pub(super) mod io;
 pub(super) mod source_validation;
 
+use super::virtual_path::parse_virtual_path;
 use super::{
     BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingSource,
     DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
@@ -464,37 +465,6 @@ impl ParsedEntry {
             self.source_path.as_ref(),
         )
     }
-}
-
-pub(super) fn parse_virtual_path(path: &OsStr, allow_root: bool) -> Result<Vec<OsString>, String> {
-    if path.is_empty() {
-        return if allow_root {
-            Ok(Vec::new())
-        } else {
-            Err("the virtualization root is not an entry".to_string())
-        };
-    }
-
-    let mut components = Vec::new();
-    for component in Path::new(path).components() {
-        match component {
-            Component::Normal(name) => components.push(name.to_os_string()),
-            Component::CurDir => {
-                return Err("current-directory components are not allowed".to_string())
-            }
-            Component::ParentDir => return Err("parent traversal is not allowed".to_string()),
-            Component::RootDir | Component::Prefix(_) => {
-                return Err(
-                    "projected paths must be relative to the virtualization root".to_string(),
-                )
-            }
-        }
-    }
-
-    if components.is_empty() && !allow_root {
-        return Err("the virtualization root is not an entry".to_string());
-    }
-    Ok(components)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -210,3 +210,13 @@ fn symlink_is_namespace_only_and_does_not_require_file_data() {
     let dispatch = backing.get_placeholder(PlaceholderRequest::new("LINK"), inline_completion());
     assert!(matches!(dispatch, BackingDispatch::Complete(Ok(Some(_)))));
 }
+
+#[test]
+fn build_rejects_invalid_raw_projected_paths() {
+    for path in ["bad\0name", "parent\\.\\child", "parent/./child"] {
+        assert!(matches!(
+            NativeFileBacking::build([directory("parent"), directory(path)]),
+            Err(NativeFileBackingBuildError::InvalidPath { .. })
+        ));
+    }
+}
