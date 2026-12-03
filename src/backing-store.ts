@@ -1,3 +1,4 @@
+import { runAwaitedCallback } from "./callback-context.js";
 import type { DirectoryEntry, Entry } from "./entry.js";
 import { toNativeDirectoryEntry, toNativePlaceholder } from "./entry.js";
 import { ProjFsError } from "./errors.js";
@@ -191,7 +192,7 @@ function settle<T>(
   resolve: (value: T) => void,
   getNative: () => NativeCallbackBackingHandle | undefined,
 ): void {
-  void Promise.resolve()
+  void runAwaitedCallback(() => Promise.resolve()
     .then(invoke)
     .then(resolve)
     .catch((error: unknown) => {
@@ -201,7 +202,7 @@ function settle<T>(
         // The native request may already have been cancelled or retired. There
         // is no second completion to issue from JavaScript in that case.
       }
-    });
+    }));
 }
 
 function toNativeBackingError(error: unknown): NativeBackingError {

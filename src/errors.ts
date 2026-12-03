@@ -24,3 +24,11 @@ export function asProjFsError(error: unknown, fallbackMessage: string): ProjFsEr
   }
   return new ProjFsError("native", fallbackMessage, { cause: error });
 }
+
+/** Map the private native executor's admission failure at operation boundaries. */
+export function asNativeOperationError(error: unknown, fallbackMessage: string): ProjFsError {
+  if (error instanceof Error && "code" in error && error.code === "QueueFull") {
+    return new ProjFsError("unavailable", "native operation executor queue is full", { cause: error });
+  }
+  return asProjFsError(error, fallbackMessage);
+}

@@ -30,6 +30,12 @@ Publication does not refresh existing placeholders or cached bytes. Keep old ide
 
 Diagnostic delivery is bounded per diagnostic handler: up to 1024 queued native events and up to 1024 unfinished JavaScript handler calls. Additional events are discarded rather than blocking a provider callback. Synchronous handlers release capacity immediately; asynchronous handlers release capacity when their promise settles, including rejection. `Provider.getDiagnosticDroppedEventCount()` reports the cumulative number of events discarded by admission limits or observed native enqueue failures (zero when diagnostics are disabled). Handler exceptions are still ignored; they are not counted as admission drops. The count can be queried after close without retaining the handler. If the native bridge reports an enqueue failure, it stops accepting diagnostic events for that handler.
 
+## Native operation admission and callback safety
+
+`getOnDiskFileState`, `updateCachedItem` and `deleteCachedItem` share a native worker pool. It permits one waiting/preparing operation per worker (worker count follows available CPU parallelism, with a fallback of one). Saturation rejects new calls with `ProjFsError` code `unavailable`; no automatic retry is performed. Accepted mutations retain their context until completion, and close drains them without occupying a worker. Consumers issuing large bursts should limit their concurrent submissions and handle overload explicitly.
+
+While a backing or notification callback is pending, those three operations and `Provider.close()` reject with `unavailable` from that callback's asynchronous scope, including calls targeting another provider. A completed close remains idempotent. The guard ends when the callback settles; diagnostics alone do not create such a scope, and delta publication and statistics are unaffected. This prevents direct public API reentry cycles, not arbitrary filesystem or application-level deadlocks.
+
 ## Performance tracing
 
 Native performance tracing is opt-in and is not included in normal builds. Build the addon with `npm run native:build:perf`, then run the workload from the directory where you want the trace written. Profiling builds create `trace-<epoch-micros>.json` in the process working directory; the file can be opened directly in Perfetto. Rebuild with `npm run native:build` to return to the normal addon.

@@ -1,3 +1,4 @@
+import { runAwaitedCallback } from "./callback-context.js";
 import { ProjFsError } from "./errors.js";
 import {
   loadNativeBinding,
@@ -200,7 +201,7 @@ function settleNotification(
   getNative: () => NativeNotificationHandlerHandle | undefined,
   recordHandlerFailure: () => void,
 ): void {
-  void Promise.resolve()
+  void runAwaitedCallback(() => Promise.resolve()
     .then(() => handler(fromNativeNotification(request)))
     .then(
       (response) => completeNotification(request.requestId, request.kind, response, getNative, recordHandlerFailure),
@@ -208,7 +209,7 @@ function settleNotification(
         recordHandlerFailure();
         completeNative(request.requestId, failureResponse(), getNative);
       },
-    );
+    ));
 }
 
 function completeNotification(

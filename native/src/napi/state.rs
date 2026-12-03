@@ -5,17 +5,18 @@ use napi_derive::napi;
 
 use crate::namespace::{inspect_on_disk, StateError};
 
-use super::{executor::submit_native_operation, types::NativeOnDiskState};
+use super::{executor::reserve_native_operation, types::NativeOnDiskState};
 
 #[napi]
 pub fn get_on_disk_file_state<'env>(
     env: &'env Env,
     path: OsString,
 ) -> ::napi::Result<Object<'env>> {
+    let admission = reserve_native_operation()?;
     let (deferred, promise) = env.create_deferred::<NativeOnDiskState, _>()?;
     let path = PathBuf::from(path);
 
-    submit_native_operation(move || match inspect_on_disk(&path) {
+    admission.submit(move || match inspect_on_disk(&path) {
         Ok(state) => deferred.resolve(move |_| Ok(NativeOnDiskState::from_core(state))),
         Err(error) => deferred.reject(state_error(error)),
     })?;

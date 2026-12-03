@@ -1,10 +1,11 @@
+import { requireOutsideAwaitedCallback } from "./callback-context.js";
 import type { BackingStartOptions, BackingStore } from "./backing-store.js";
 import { startBackingStore } from "./backing-store.js";
 import type { Entry, PlaceholderVersion } from "./entry.js";
 import type { DiagnosticOptions } from "./diagnostics.js";
 import { prepareDiagnostics } from "./diagnostics.js";
 import { toNativePlaceholder, toNativePlaceholderVersion } from "./entry.js";
-import { asProjFsError, ProjFsError } from "./errors.js";
+import { asNativeOperationError, asProjFsError, ProjFsError } from "./errors.js";
 import { loadNativeBinding, type NativeProviderHandle } from "./native.js";
 import { requireFullWindowsPath, requireProviderRelativePath } from "./path-contracts.js";
 import type { NotificationOptions } from "./notifications.js";
@@ -174,6 +175,7 @@ class ProviderImpl implements Provider {
     entry: Entry,
     policy?: CachedItemMutationPolicy,
   ): Promise<CachedItemMutationResult> {
+    requireOutsideAwaitedCallback("Provider.updateCachedItem()");
     const native = this.#requireNative();
     requireProviderRelativePath(path, "cached-item path");
     const nativePath = toNativeCachedItemPath(path);
@@ -185,7 +187,7 @@ class ProviderImpl implements Provider {
       );
       return fromNativeMutationResult(result);
     } catch (error) {
-      throw asProjFsError(error, "failed to update cached ProjFS item");
+      throw asNativeOperationError(error, "failed to update cached ProjFS item");
     }
   }
 
@@ -193,6 +195,7 @@ class ProviderImpl implements Provider {
     path: string,
     policy?: CachedItemMutationPolicy,
   ): Promise<CachedItemMutationResult> {
+    requireOutsideAwaitedCallback("Provider.deleteCachedItem()");
     const native = this.#requireNative();
     requireProviderRelativePath(path, "cached-item path");
     const nativePath = toNativeCachedItemPath(path);
@@ -200,11 +203,20 @@ class ProviderImpl implements Provider {
       const result = await native.deleteCachedItem(nativePath, toNativeUpdatePolicy(policy));
       return fromNativeMutationResult(result);
     } catch (error) {
-      throw asProjFsError(error, "failed to delete cached ProjFS item");
+      throw asNativeOperationError(error, "failed to delete cached ProjFS item");
     }
   }
 
   close(): Promise<void> {
+    // A completed shutdown cannot participate in a new wait cycle.
+    if (this.#closing !== undefined && this.#retained === undefined) {
+      return this.#closing;
+    }
+    try {
+      requireOutsideAwaitedCallback("Provider.close()");
+    } catch (error) {
+      return Promise.reject(error);
+    }
     if (this.#closing !== undefined) {
       return this.#closing;
     }

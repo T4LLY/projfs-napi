@@ -1,4 +1,5 @@
-import { asProjFsError, ProjFsError } from "./errors.js";
+import { requireOutsideAwaitedCallback } from "./callback-context.js";
+import { asNativeOperationError, ProjFsError } from "./errors.js";
 import { requireFullWindowsPath } from "./path-contracts.js";
 import {
   loadNativeBinding,
@@ -38,6 +39,7 @@ export type CachedItemMutationResult =
  * JavaScript event loop while ProjectedFSLib may invoke provider callbacks.
  */
 export async function getOnDiskFileState(path: string): Promise<OnDiskState> {
+  requireOutsideAwaitedCallback("getOnDiskFileState()");
   requireFullWindowsPath(path, "path");
 
   try {
@@ -51,7 +53,7 @@ export async function getOnDiskFileState(path: string): Promise<OnDiskState> {
       tombstone: state.tombstone,
     };
   } catch (error) {
-    throw asProjFsError(error, "failed to inspect ProjFS on-disk state");
+    throw asNativeOperationError(error, "failed to inspect ProjFS on-disk state");
   }
 }
 

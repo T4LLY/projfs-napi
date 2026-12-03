@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    executor::submit_native_operation,
+    executor::reserve_native_operation,
     state::state_error,
     types::{
         NativeCachedItemMutationResult, NativePlaceholderInfo, NativeProviderStartOptions,
@@ -120,13 +120,14 @@ impl NativeProviderHandle {
             .lifecycle
             .as_ref()
             .ok_or_else(|| ::napi::Error::from_reason("ProjFS provider is already closed"))?;
+        let admission = reserve_native_operation()?;
         let lease = lifecycle
             .context_lease()
             .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
         let (deferred, promise) = env.create_deferred::<NativeCachedItemMutationResult, _>()?;
         let policy = policy.into_core();
 
-        submit_native_operation(move || {
+        admission.submit(move || {
             let result =
                 update_cached_item(lease.context(), path.as_os_str(), &placeholder, policy);
             drop(lease);
@@ -152,13 +153,14 @@ impl NativeProviderHandle {
             .lifecycle
             .as_ref()
             .ok_or_else(|| ::napi::Error::from_reason("ProjFS provider is already closed"))?;
+        let admission = reserve_native_operation()?;
         let lease = lifecycle
             .context_lease()
             .map_err(|error| ::napi::Error::from_reason(error.to_string()))?;
         let (deferred, promise) = env.create_deferred::<NativeCachedItemMutationResult, _>()?;
         let policy = policy.into_core();
 
-        submit_native_operation(move || {
+        admission.submit(move || {
             let result = delete_cached_item(lease.context(), path.as_os_str(), policy);
             drop(lease);
             match result {

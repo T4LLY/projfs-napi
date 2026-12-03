@@ -313,3 +313,53 @@ The public `Provider` SHALL expose `updateCachedItem(path, entry, policy?)` and 
 
 - **WHEN** `ProviderOptions.diagnostics` is omitted
 - **THEN** provider lifecycle and callback behavior SHALL remain unchanged and SHALL NOT require a diagnostic callback resource
+
+### Requirement: Native operation overload is non-blocking and explicit
+
+The package SHALL bound the shared native-operation lane used for `getOnDiskFileState`, `updateCachedItem`, and `deleteCachedItem` to one waiting or preparing operation per worker, independently of the native hydration lane. Worker count SHALL follow the host's available parallelism, with a minimum of one.
+
+#### Scenario: Native operation capacity is exhausted
+
+- **WHEN** a new native operation cannot reserve capacity
+- **THEN** its promise SHALL reject with `ProjFsError` code `unavailable` without blocking the JavaScript thread, dispatching the rejected work, or prolonging provider shutdown
+- **AND** accepted operations SHALL NOT be discarded or implicitly retried
+
+#### Scenario: An operation leaves the waiting lane
+
+- **WHEN** an accepted operation starts executing or preparation fails before submission
+- **THEN** its waiting reservation SHALL be released for another operation
+
+### Requirement: Pending callback scopes reject unsafe public reentry
+
+The package SHALL reject `getOnDiskFileState`, `Provider.updateCachedItem`, `Provider.deleteCachedItem`, and `Provider.close` with error code `unavailable` when invoked from a pending backing or notification callback's asynchronous execution scope. The restriction SHALL cover all provider instances sharing the package operation lane. An already completed close SHALL retain its idempotent behavior. This guard SHALL NOT claim to detect arbitrary filesystem or application-level wait cycles.
+
+#### Scenario: A pending handler attempts a protected operation
+
+- **WHEN** a handler or its asynchronous descendant calls a protected operation before the callback has settled
+- **THEN** the operation SHALL reject without dispatching native work or starting shutdown
+
+#### Scenario: A handler settles
+
+- **WHEN** callback completion or failure has been delivered or attempted
+- **THEN** detached descendants SHALL no longer be restricted by that settled scope, unless another enclosing pending callback scope remains active
+
+#### Scenario: Diagnostic handler or ordinary caller performs an operation
+
+- **WHEN** the call has no pending backing or notification callback scope
+- **THEN** normal operation admission and lifecycle rules SHALL apply
+- **AND** diagnostic handlers SHALL NOT create a restricted scope
+
+#### Scenario: Handler publishes a delta or reads statistics
+
+- **WHEN** a pending handler calls `applyDelta` or a provider statistics getter
+- **THEN** the reentry guard SHALL NOT reject it; normal validation and lifecycle contracts still apply
+
+### Requirement: Diagnostic delivery is bounded and observable
+
+Native diagnostic admission and unfinished JavaScript diagnostic handler calls SHALL each be limited to 1024 per handler. Delivery SHALL remain best-effort; excess events SHALL be discarded without blocking provider work.
+
+#### Scenario: Diagnostic admission fails
+
+- **WHEN** native enqueue fails or a diagnostic admission limit is reached
+- **THEN** `Provider.getDiagnosticDroppedEventCount()` SHALL expose a cumulative drop count, including after close and zero when diagnostics are disabled
+- **AND** ordinary diagnostic handler exceptions SHALL NOT count as admission drops
