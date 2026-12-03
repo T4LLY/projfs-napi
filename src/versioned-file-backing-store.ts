@@ -104,11 +104,9 @@ export class VersionedFileBackingStore implements BackingStore {
       this.#snapshot.generation,
       this.#snapshot.entries.map(toNativeEntry),
     );
+    const provider = startNativeProvider(native, root, options);
     this.#native = native;
-    return {
-      provider: startNativeProvider(native, root, options),
-      retain: native,
-    };
+    return { provider, retain: native };
   }
 }
 

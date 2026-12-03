@@ -145,6 +145,14 @@ test("published package exposes built TypeScript and native addon artifacts", as
   assert.equal(packageJson.name, "@t4lly/projfs-napi");
   assert.equal(packageLock.name, packageJson.name);
   assert.equal(packageLock.packages[""].name, packageJson.name);
+  assert.equal(packageLock.version, packageJson.version);
+  assert.equal(packageLock.packages[""].version, packageJson.version);
+  const cargo = await readFile(cargoUrl, "utf8");
+  const cargoLock = await readFile(new URL("../../native/Cargo.lock", import.meta.url), "utf8");
+  const loader = await readFile(new URL("../../src/native.ts", import.meta.url), "utf8");
+  assert.equal(cargo.match(/^version = "([^"]+)"/m)?.[1], packageJson.version);
+  assert.equal(cargoLock.match(/name = "projfs-native"\s+version = "([^"]+)"/)?.[1], packageJson.version);
+  assert.equal(loader.match(/NATIVE_PACKAGE_VERSION = "([^"]+)"/)?.[1], packageJson.version);
   assert.deepEqual(packageJson.os, ["win32"]);
   assert.deepEqual(packageJson.cpu, ["x64"]);
   assert.deepEqual(packageLock.packages[""].os, packageJson.os);

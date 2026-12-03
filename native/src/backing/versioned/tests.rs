@@ -226,10 +226,18 @@ fn delta_allows_directory_symlink_after_deleting_descendants_in_same_batch() {
         .resolve_request(OsStr::new("parent\\child\\nested"))
         .expect("nested lookup")
         .is_none());
+    // A directory symlink cannot be enumerated through the backing. Verify
+    // deletion independently of that rejection, including the internal indexes.
+    for path in ["parent\\child", "parent\\child\\nested"] {
+        assert!(!snapshot.entries.contains_key(Path::new(path)));
+        assert!(!snapshot.children.contains_key(Path::new(path)));
+    }
     assert!(snapshot
-        .namespace_children(OsStr::new("parent"))
-        .expect("empty symlink children")
-        .is_empty());
+        .children
+        .get(Path::new("parent"))
+        .is_none_or(|children| children.is_empty()));
+    let result = snapshot.namespace_children(OsStr::new("parent"));
+    assert!(matches!(result, Err(error) if error.kind() == BackingErrorKind::InvalidData));
 }
 
 #[test]
@@ -1002,4 +1010,37 @@ fn rename_fallback_does_not_consider_file_symlinks_as_content_sources() {
         .expect("unambiguous regular source")
         .expect("renamed file");
     assert_eq!(resolved.source_path.as_ref(), Some(&old_source));
+}
+
+#[test]
+fn enumeration_rejects_files_and_directory_symlinks() {
+    let source = temp_file(b"abc");
+    let backing = NativeVersionedFileBacking::build(
+        "g1".to_owned(),
+        [
+            directory("folder"),
+            file("file.bin", source.clone(), 3),
+            symlink_directory("link", "folder"),
+        ],
+    )
+    .expect("backing");
+    let snapshot = backing.current();
+    assert_eq!(
+        snapshot
+            .namespace_children(OsStr::new(""))
+            .expect("root")
+            .len(),
+        3
+    );
+    assert!(snapshot
+        .namespace_children(OsStr::new("folder"))
+        .expect("directory")
+        .is_empty());
+    for path in ["file.bin", "link"] {
+        let result = snapshot.namespace_children(OsStr::new(path));
+        assert!(matches!(result, Err(error) if error.kind() == BackingErrorKind::InvalidData));
+    }
+    let missing = snapshot.namespace_children(OsStr::new("missing"));
+    assert!(matches!(missing, Err(error) if error.kind() == BackingErrorKind::NotFound));
+    remove_temp_file(&source);
 }

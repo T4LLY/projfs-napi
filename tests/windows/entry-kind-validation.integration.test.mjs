@@ -325,3 +325,42 @@ test("versioned delta and cached-item updates share metadata-kind validation", a
   }
   assert.deepEqual(accepted, []);
 });
+
+test("retained backing entries reject byte coercion and preserve independent copies", async () => {
+  const { cloneEntry } = await import(new URL("./entry.js", pathToFileURL(publicEntry)).href);
+  const constructors = [
+    (value) => new api.FileBackingStore([{ path: "file.bin", entry: value }]),
+    (value) => new api.VersionedFileBackingStore({
+      generation: "g1", entries: [{ path: "file.bin", entry: value }],
+    }),
+    cloneEntry,
+    toNativePlaceholder,
+  ];
+  for (const bad of [Array(128).fill(256), Array(128).fill(-1), Array(128).fill(0), new Uint16Array(128), null]) {
+    for (const convert of constructors) {
+      for (const field of ["providerId", "contentId"]) {
+        const value = entry("file");
+        value.version[field] = bad;
+        assert.throws(() => convert(value), { code: "invalidArgument" });
+      }
+      assert.throws(() => convert({ ...entry("file"), securityDescriptor: bad }), { code: "invalidArgument" });
+      assert.throws(() => convert({
+        ...entry("file"), extendedAttributes: [{ name: "example", value: bad }],
+      }), { code: "invalidArgument" });
+    }
+  }
+  const original = {
+    ...entry("file"),
+    extendedAttributes: [{ name: "example", value: Uint8Array.of(7) }],
+    securityDescriptor: Uint8Array.of(8),
+  };
+  const copied = cloneEntry(original);
+  original.version.providerId.fill(0);
+  original.version.contentId.fill(0);
+  original.extendedAttributes[0].value.fill(0);
+  original.securityDescriptor.fill(0);
+  assert.equal(copied.version.providerId[0], 1);
+  assert.equal(copied.version.contentId[0], 2);
+  assert.equal(copied.extendedAttributes[0].value[0], 7);
+  assert.equal(copied.securityDescriptor[0], 8);
+});

@@ -389,15 +389,21 @@ impl VersionedFileSnapshot {
         let parent = if path.is_empty() {
             PathBuf::new()
         } else {
-            self.resolve_request(path)?
-                .ok_or_else(|| {
-                    BackingError::new(
-                        BackingErrorKind::NotFound,
-                        format!("projected directory not found: {:?}", path),
-                    )
-                })?
-                .path
-                .clone()
+            let entry = self.resolve_request(path)?.ok_or_else(|| {
+                BackingError::new(
+                    BackingErrorKind::NotFound,
+                    format!("projected directory not found: {:?}", path),
+                )
+            })?;
+            if entry.placeholder.metadata().kind() != EntryKind::Directory
+                || entry.placeholder.extended_info().is_some()
+            {
+                return Err(BackingError::new(
+                    BackingErrorKind::InvalidData,
+                    format!("projected path is not an enumerable directory: {:?}", path),
+                ));
+            }
+            entry.path.clone()
         };
         let entries = self
             .children

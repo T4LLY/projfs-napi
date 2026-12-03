@@ -92,16 +92,16 @@ export function cloneEntry(entry: Entry): Entry {
     ...entry,
     metadata: { ...entry.metadata },
     version: {
-      providerId: Uint8Array.from(entry.version.providerId),
-      contentId: Uint8Array.from(entry.version.contentId),
+      providerId: Uint8Array.from(checkedId(entry.version.providerId, "providerId")),
+      contentId: Uint8Array.from(checkedId(entry.version.contentId, "contentId")),
     },
-    extendedAttributes: entry.extendedAttributes?.map((attribute) => ({
+    extendedAttributes: entry.extendedAttributes?.map((attribute, index) => ({
       ...attribute,
-      value: Uint8Array.from(attribute.value),
+      value: Uint8Array.from(checkedBytes(attribute.value, `extendedAttributes[${index}].value`)),
     })),
     securityDescriptor: entry.securityDescriptor === undefined
       ? undefined
-      : Uint8Array.from(entry.securityDescriptor),
+      : Uint8Array.from(checkedBytes(entry.securityDescriptor, "securityDescriptor")),
     alternateDataStreams: entry.alternateDataStreams?.map((stream) => ({ ...stream })),
   };
 }
@@ -197,11 +197,15 @@ function toNativeAlternateDataStreams(
   });
 }
 
-function bytes(value: Uint8Array, field: string): Buffer {
+function checkedBytes(value: Uint8Array, field: string): Uint8Array {
   if (!(value instanceof Uint8Array)) {
     throw new ProjFsError("invalidArgument", `${field} must be Uint8Array`);
   }
-  return Buffer.from(value);
+  return value;
+}
+
+function bytes(value: Uint8Array, field: string): Buffer {
+  return Buffer.from(checkedBytes(value, field));
 }
 
 function signedI64(value: bigint, field: string): bigint {
@@ -218,9 +222,13 @@ function nonNegativeI64(value: bigint, field: string): bigint {
   return value;
 }
 
-function exactId(value: Uint8Array, field: string): Buffer {
+function checkedId(value: Uint8Array, field: string): Uint8Array {
   if (!(value instanceof Uint8Array) || value.byteLength !== 128) {
     throw new ProjFsError("invalidArgument", `${field} must contain exactly 128 bytes`);
   }
-  return Buffer.from(value);
+  return value;
+}
+
+function exactId(value: Uint8Array, field: string): Buffer {
+  return Buffer.from(checkedId(value, field));
 }

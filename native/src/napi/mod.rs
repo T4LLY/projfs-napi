@@ -47,6 +47,11 @@ pub fn native_api_version() -> u32 {
     crate::NATIVE_API_VERSION
 }
 
+#[napi]
+pub fn native_package_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::{native_api_version, provider, state};
@@ -58,6 +63,7 @@ mod tests {
         // roots automatically, so reference them here to keep dead-code
         // analysis aligned with the production addon surface.
         let _ = native_api_version();
+        assert_eq!(super::native_package_version(), env!("CARGO_PKG_VERSION"));
         let _ = provider::mark_directory_as_placeholder;
         let _ = state::get_on_disk_file_state;
         let _ = provider::NativeProviderHandle::get_instance_info;

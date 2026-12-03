@@ -239,6 +239,8 @@ export interface NativeOnDiskState {
   tombstone: boolean
 }
 
+export declare function nativePackageVersion(): string
+
 export interface NativePlaceholderInfo {
   metadata: NativeEntryMetadata
   providerId: Buffer

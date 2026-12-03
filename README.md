@@ -14,6 +14,10 @@ The supported API and behavioral contracts are specified under `openspec/`.
 
 The `os` and `cpu` fields in `package.json` restrict npm installation to Windows x64. These values describe the Node.js runtime architecture; they are not a statement about the machine's physical CPU architecture.
 
+## Packaging
+
+`npm run prepack` (also run by `npm pack`) removes old `dist/` and native `.node` outputs, builds the TypeScript and release addon, and checks the resulting Windows x64 addon and its private bridge/package versions. Keep the npm and Cargo package versions and the private TypeScript package-version constant synchronized; conformance tests check them. Rebuild both sides after upgrading the package.
+
 ## Performance tracing
 
 Native performance tracing is opt-in and is not included in normal builds. Build the addon with `npm run native:build:perf`, then run the workload from the directory where you want the trace written. Profiling builds create `trace-<epoch-micros>.json` in the process working directory; the file can be opened directly in Perfetto. Rebuild with `npm run native:build` to return to the normal addon.

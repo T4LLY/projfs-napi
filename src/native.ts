@@ -285,6 +285,7 @@ export interface NativeFileBackingHandle {
 
 interface NativeBinding {
   nativeApiVersion(): number;
+  nativePackageVersion(): string;
   getOnDiskFileState(path: string): Promise<NativeOnDiskState>;
   NativeCallbackBacking: new (
     getPlaceholder: (request: NativePlaceholderRequest) => void,
@@ -313,7 +314,8 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 15;
+const NATIVE_API_VERSION = 16;
+const NATIVE_PACKAGE_VERSION = "0.0.4";
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {
@@ -342,6 +344,9 @@ function requireNativeBinding(): NativeBinding {
       const binding = require(candidate) as NativeBinding;
       if (binding.nativeApiVersion() !== NATIVE_API_VERSION) {
         throw new Error("Unsupported ProjFS native API version");
+      }
+      if (binding.nativePackageVersion() !== NATIVE_PACKAGE_VERSION) {
+        throw new Error("Unsupported ProjFS native package version");
       }
       return binding;
     } catch (error) {
