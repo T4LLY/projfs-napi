@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     ffi::{OsStr, OsString},
     path::PathBuf,
     sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
@@ -51,7 +52,14 @@ pub(crate) struct NativeVersionedFileDelta {
 }
 
 pub(crate) struct NativeVersionedFileBacking {
-    snapshot: RwLock<Arc<VersionedFileSnapshot>>,
+    publication: RwLock<PublicationState>,
+}
+
+// Keep only generation labels, not old snapshot mappings. The same lock
+// protects both the history and the currently published snapshot.
+struct PublicationState {
+    current: Arc<VersionedFileSnapshot>,
+    published_generations: HashSet<Arc<str>>,
 }
 
 impl NativeVersionedFileBacking {
@@ -61,17 +69,21 @@ impl NativeVersionedFileBacking {
     ) -> Result<Self, String> {
         let _snapshot_build = crate::perf_trace::perf_span!("versioned-snapshot-build").entered();
         let snapshot = VersionedFileSnapshot::build(generation, entries)?;
+        let published_generations = HashSet::from([snapshot.generation.clone()]);
         Ok(Self {
-            snapshot: RwLock::new(Arc::new(snapshot)),
+            publication: RwLock::new(PublicationState {
+                current: Arc::new(snapshot),
+                published_generations,
+            }),
         })
     }
 
     pub(crate) fn generation(&self) -> String {
-        read_lock(&self.snapshot).generation.to_string()
+        read_lock(&self.publication).current.generation.to_string()
     }
 
     pub(crate) fn apply_delta(&self, delta: NativeVersionedFileDelta) -> Result<(), String> {
-        let current = read_lock(&self.snapshot).clone();
+        let current = self.current();
         let next = Arc::new(current.apply_delta(delta)?);
         self.publish_delta(&current, next)
     }
@@ -81,16 +93,22 @@ impl NativeVersionedFileBacking {
         current: &Arc<VersionedFileSnapshot>,
         next: Arc<VersionedFileSnapshot>,
     ) -> Result<(), String> {
-        let mut slot = write_lock(&self.snapshot);
-        if !Arc::ptr_eq(&slot, current) {
+        let mut publication = write_lock(&self.publication);
+        if !Arc::ptr_eq(&publication.current, current) {
             return Err("versioned file backing changed while applying delta".to_owned());
         }
-        *slot = next;
+        if !publication
+            .published_generations
+            .insert(next.generation.clone())
+        {
+            return Err("versioned file backing generation was already published".to_owned());
+        }
+        publication.current = next;
         Ok(())
     }
 
     fn current(&self) -> Arc<VersionedFileSnapshot> {
-        read_lock(&self.snapshot).clone()
+        read_lock(&self.publication).current.clone()
     }
 }
 

@@ -33,3 +33,12 @@
 - [x] 4.5 Parent independently validates final source/evidence and completes the reviewer gate; revalidate this OpenSpec change before any separately authorized commit.
 
 Final parent evidence: 160 native tests passed in each default/perf-trace build; fresh Windows suite passed 73 with one symlink-privilege skip. The preserved pre-fix DLL mixed 16 MiB g1/48 MiB g2 within command 2; the fixed command returned wholly g1 and command 4 after explicit cache deletion returned wholly g2. The Windows trigger is timing-based (`sdkOverlap: "unobserved"`); native tests and reviewed same-Arc provider wiring establish deterministic coherence. Typecheck/conformance, strict OpenSpec validation, TypeScript/release-native builds, and the unchanged contention guard (1.135x < 3.0x) passed. No blocking reviewer findings remained.
+
+## 5. Phase 4 — Content identity and unique generation publication
+
+- [x] 5.1 Clarify snapshot selection, cached placeholder identity, caller-owned ContentIDs, and store-local generation history in the contract.
+- [x] 5.2 Reject conflicting identity buckets even on path matches; exclude non-file content sources and preserve equivalent aliases and ProviderID-independent lookup.
+- [x] 5.3 Record published IDs atomically with snapshot CAS; retain only labels and do not consume IDs on failed validation/publication.
+- [x] 5.4 Add native regressions for identity conflicts, symlink path reuse, pinned ranges, missing old identities, reused generation IDs, and failed publication; add public integration coverage for generation reuse.
+- [ ] 5.5 Run strict OpenSpec validation, default/all-feature native tests, Windows integration (including rename and cache operations), and packaging verification on the supported Windows environment.
+- [ ] 5.6 Review synchronous delta timing on representative workloads; retain the existing API unless measurements justify further changes.

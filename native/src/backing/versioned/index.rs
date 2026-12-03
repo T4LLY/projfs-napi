@@ -175,14 +175,16 @@ pub(super) fn resolve_hydration_entry(
     let Some(version) = version else {
         return Ok(by_path);
     };
-    if by_path
-        .as_ref()
-        .is_some_and(|entry| entry.placeholder.version().same_content(version))
+    // VersionInfo identifies the placeholder's bytes, not the current path.
+    // Check the identity bucket even for a matching path: conflicting sources
+    // are unsafe, and a directory or symlink is never a file-data source.
+    let indexed = snapshot.content_index.resolve(version.content_id())?;
+    if indexed.is_some()
+        && by_path.as_ref().is_some_and(|entry| {
+            entry.source_path.is_some() && entry.placeholder.version().same_content(version)
+        })
     {
         return Ok(by_path);
     }
-
-    // ProjFS may report the old name after a rename. Preserve the existing
-    // ContentID fallback contract, without scanning unrelated entries.
-    snapshot.content_index.resolve(version.content_id())
+    Ok(indexed)
 }

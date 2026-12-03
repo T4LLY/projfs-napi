@@ -40,7 +40,10 @@ export interface VersionedFileBackingDelta {
  * compare-and-swap generations while a provider is running.
  *
  * File data stays on the native local-file hydration path. Deltas are accepted
- * only when `baseGeneration` matches the currently published generation.
+ * only when `baseGeneration` matches the currently published generation and
+ * the target generation has never been published by this store. Content IDs
+ * identify immutable file bytes across paths and generations; a delta does
+ * not refresh cached placeholders. See the OpenSpec contract.
  */
 export class VersionedFileBackingStore implements BackingStore {
   #state: { snapshot: VersionedFileBackingSnapshot } | { native: NativeVersionedFileBackingHandle };

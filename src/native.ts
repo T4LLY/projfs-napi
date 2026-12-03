@@ -315,7 +315,7 @@ interface NativeBinding {
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 const NATIVE_API_VERSION = 16;
-const NATIVE_PACKAGE_VERSION = "0.0.5";
+const NATIVE_PACKAGE_VERSION = "0.0.6";
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

@@ -939,6 +939,12 @@ fn hydration_refuses_ambiguous_or_missing_content_identity() {
             .kind(),
         BackingErrorKind::InvalidData
     );
+    assert_eq!(
+        c1_read_path(ambiguous.as_ref(), "alias-one.txt", 0, 4, New)
+            .expect_err("matching path must not bypass conflicting identity")
+            .kind(),
+        BackingErrorKind::InvalidData
+    );
     let absent = backing
         .pin_hydration_for_version(Some(version(100)))
         .expect("pin missing identity");
@@ -951,7 +957,7 @@ fn hydration_refuses_ambiguous_or_missing_content_identity() {
 }
 
 #[test]
-fn publication_rejects_stale_snapshot_even_if_generation_label_returns() {
+fn publication_rejects_stale_snapshot_without_consuming_candidate_generation() {
     let backing = NativeVersionedFileBacking::build("g1".into(), [directory("src")])
         .expect("initial backing");
     let captured = backing.current();
@@ -959,25 +965,69 @@ fn publication_rejects_stale_snapshot_even_if_generation_label_returns() {
         captured
             .apply_delta(NativeVersionedFileDelta {
                 base_generation: "g1".into(),
-                generation: "stale".into(),
+                generation: "candidate".into(),
                 changes: vec![],
             })
             .expect("prepare competing delta"),
     );
-    for (base, generation) in [("g1", "g2"), ("g2", "g1")] {
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".into(),
+            generation: "g2".into(),
+            changes: vec![],
+        })
+        .expect("publish intervening delta");
+    let current = backing.current();
+    assert!(backing.publish_delta(&captured, stale).is_err());
+    assert!(Arc::ptr_eq(&backing.current(), &current));
+
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g2".into(),
+            generation: "candidate".into(),
+            changes: vec![],
+        })
+        .expect("failed publication did not consume candidate ID");
+}
+
+#[test]
+fn publication_rejects_reused_generations_without_changing_snapshot() {
+    let backing = NativeVersionedFileBacking::build("g1".into(), [directory("src")])
+        .expect("initial backing");
+    for (base, generation) in [("g1", "g2"), ("g2", "g3")] {
         backing
             .apply_delta(NativeVersionedFileDelta {
                 base_generation: base.into(),
                 generation: generation.into(),
                 changes: vec![],
             })
-            .expect("publish intervening delta");
+            .expect("publish new generation");
     }
     let current = backing.current();
-    assert_eq!(captured.generation, current.generation);
-    assert!(!Arc::ptr_eq(&captured, &current));
-    assert!(backing.publish_delta(&captured, stale).is_err());
-    assert!(Arc::ptr_eq(&backing.current(), &current));
+    for generation in ["g1", "g2", "g3"] {
+        assert!(backing
+            .apply_delta(NativeVersionedFileDelta {
+                base_generation: "g3".into(),
+                generation: generation.into(),
+                changes: vec![NativeVersionedFileChange::new("src", None)],
+            })
+            .is_err());
+        assert!(Arc::ptr_eq(&backing.current(), &current));
+    }
+    assert!(backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g3".into(),
+            generation: "g4".into(),
+            changes: vec![NativeVersionedFileChange::new("missing", None)],
+        })
+        .is_err());
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g3".into(),
+            generation: "g4".into(),
+            changes: vec![],
+        })
+        .expect("validation failure did not consume generation ID");
 }
 
 #[test]
@@ -1009,6 +1059,10 @@ fn rename_fallback_does_not_consider_file_symlinks_as_content_sources() {
     let resolved = resolve_hydration_entry(&snapshot, OsStr::new("original.txt"), Some(&identity))
         .expect("unambiguous regular source")
         .expect("renamed file");
+    assert_eq!(resolved.source_path.as_ref(), Some(&old_source));
+    let resolved = resolve_hydration_entry(&snapshot, OsStr::new("link.txt"), Some(&identity))
+        .expect("symlink path must not hide regular source")
+        .expect("ordinary file");
     assert_eq!(resolved.source_path.as_ref(), Some(&old_source));
 }
 
@@ -1140,4 +1194,64 @@ fn pinned_hydration_caches_resolution_without_redirecting_other_paths() {
             .as_ref()
             .expect("entry"),
     ));
+}
+
+#[test]
+fn later_hydration_respects_placeholder_identity_after_publication() {
+    let _reads = C1_NATIVE_READ_TESTS.lock().expect("serialize native reads");
+    use crate::backing::FileReadAdmission::New;
+    let mut files = C1Sources::new();
+    let old_source = files.add(b'A', 4);
+    let new_source = files.add(b'B', 4);
+    let old_identity = version(17);
+    let new_identity = version(33);
+    let initial = versioned_file("data.bin", old_source.clone(), old_identity.clone());
+    let replacement = versioned_file("data.bin", new_source, new_identity.clone());
+    let archive = versioned_file("archive.bin", old_source, old_identity.clone());
+    let backing =
+        NativeVersionedFileBacking::build("g1".into(), [initial]).expect("initial backing");
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".into(),
+            generation: "g2".into(),
+            changes: vec![
+                NativeVersionedFileChange::new("data.bin", Some(replacement)),
+                NativeVersionedFileChange::new("archive.bin", Some(archive)),
+            ],
+        })
+        .expect("publish replacement and retain old mapping");
+    let old = backing
+        .pin_hydration_for_version(Some(old_identity.clone()))
+        .expect("pin old placeholder after publication");
+    assert_eq!(
+        c1_read_path(old.as_ref(), "data.bin", 0, 2, New).expect("old first range"),
+        b"AA"
+    );
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g2".into(),
+            generation: "g3".into(),
+            changes: vec![NativeVersionedFileChange::new("archive.bin", None)],
+        })
+        .expect("drop old mapping");
+    assert_eq!(
+        c1_read_path(old.as_ref(), "data.bin", 2, 2, New).expect("old remaining range"),
+        b"AA"
+    );
+    let missing = backing
+        .pin_hydration_for_version(Some(old_identity))
+        .expect("pin retired identity");
+    assert_eq!(
+        c1_read_path(missing.as_ref(), "data.bin", 2, 2, New)
+            .expect_err("must not substitute current bytes")
+            .kind(),
+        BackingErrorKind::NotFound
+    );
+    let fresh = backing
+        .pin_hydration_for_version(Some(new_identity))
+        .expect("pin new placeholder");
+    assert_eq!(
+        c1_read_path(fresh.as_ref(), "data.bin", 0, 4, New).expect("new bytes"),
+        b"BBBB"
+    );
 }
