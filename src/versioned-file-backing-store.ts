@@ -43,29 +43,33 @@ export interface VersionedFileBackingDelta {
  * only when `baseGeneration` matches the currently published generation.
  */
 export class VersionedFileBackingStore implements BackingStore {
-  readonly #snapshot: VersionedFileBackingSnapshot;
-  #native: NativeVersionedFileBackingHandle | undefined;
+  #state: { snapshot: VersionedFileBackingSnapshot } | { native: NativeVersionedFileBackingHandle };
 
   constructor(snapshot: VersionedFileBackingSnapshot) {
     requireGeneration(snapshot.generation, "snapshot generation");
-    this.#snapshot = {
-      generation: snapshot.generation,
-      entries: snapshot.entries.map(cloneVersionedEntry),
+    this.#state = {
+      snapshot: {
+        generation: snapshot.generation,
+        entries: snapshot.entries.map(cloneVersionedEntry),
+      },
     };
   }
 
   get generation(): string {
-    return this.#native?.generation ?? this.#snapshot.generation;
+    return "native" in this.#state
+      ? this.#state.native.generation
+      : this.#state.snapshot.generation;
   }
 
   applyDelta(delta: VersionedFileBackingDelta): void {
-    const native = this.#native;
-    if (native === undefined) {
+    const state = this.#state;
+    if (!("native" in state)) {
       throw new ProjFsError(
         "unavailable",
         "VersionedFileBackingStore can apply deltas only after a provider has started",
       );
     }
+    const native = state.native;
     requireGeneration(delta.baseGeneration, "delta baseGeneration");
     requireGeneration(delta.generation, "delta generation");
     if (delta.baseGeneration !== native.generation) {
@@ -100,12 +104,15 @@ export class VersionedFileBackingStore implements BackingStore {
 
   [startBackingStore](root: string, options: BackingStartOptions): StartedBackingStore {
     const binding = loadNativeBinding();
-    const native = this.#native ?? new binding.NativeVersionedFileBacking(
-      this.#snapshot.generation,
-      this.#snapshot.entries.map(toNativeEntry),
+    const state = this.#state;
+    const native = "native" in state ? state.native : new binding.NativeVersionedFileBacking(
+      state.snapshot.generation,
+      state.snapshot.entries.map(toNativeEntry),
     );
     const provider = startNativeProvider(native, root, options);
-    this.#native = native;
+    // The native handle owns the initial namespace after a successful start.
+    // Keep the JS snapshot only while a failed first start can be retried.
+    this.#state = { native };
     return { provider, retain: native };
   }
 }

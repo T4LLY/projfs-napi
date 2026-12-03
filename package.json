@@ -1,6 +1,6 @@
 {
   "name": "@t4lly/projfs-napi",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "cpu": ["x64"],
   "os": ["win32"],
   "type": "module",
@@ -12,6 +12,7 @@
     "native:build:perf": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform --release --features perf-trace",
     "native:build:debug": "napi build --cwd native --manifest-path Cargo.toml --package-json-path ../package.json --output-dir . --platform",
     "test:windows": "node tests/windows/run.mjs",
+    "measure:windows:versioned-delta": "node tests/windows/run.mjs --measure-versioned-delta",
     "measure:windows:file-backing": "node tests/windows/run.mjs --measure-file-backing",
     "measure:windows:file-backing-caps": "node tests/windows/run.mjs --measure-file-backing-caps",
     "measure:windows:callback-duplicates": "node tests/windows/run.mjs --measure-callback-duplicates",

@@ -79,6 +79,10 @@ impl PlaceholderVersion {
         Self::new(raw.ProviderID, raw.ContentID)
     }
 
+    pub(crate) fn content_id(&self) -> &[u8; 128] {
+        &self.content_id
+    }
+
     pub(crate) fn same_content(&self, other: &Self) -> bool {
         self.content_id == other.content_id
     }

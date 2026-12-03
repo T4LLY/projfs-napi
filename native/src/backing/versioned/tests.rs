@@ -1044,3 +1044,100 @@ fn enumeration_rejects_files_and_directory_symlinks() {
     assert!(matches!(missing, Err(error) if error.kind() == BackingErrorKind::NotFound));
     remove_temp_file(&source);
 }
+
+#[test]
+fn content_index_tracks_alias_removal_replacement_and_pinned_generations() {
+    let mut files = C1Sources::new();
+    let source_a = files.add(b'A', 4);
+    let source_b = files.add(b'B', 4);
+    let identity = version(17);
+    let backing = NativeVersionedFileBacking::build(
+        "g1".into(),
+        [
+            versioned_file("first.txt", source_a.clone(), identity.clone()),
+            versioned_file("alias.txt", source_a.clone(), identity.clone()),
+            versioned_file("conflict.txt", source_b.clone(), identity.clone()),
+        ],
+    )
+    .expect("initial content index");
+    let old = backing.current();
+    let resolve = |snapshot: &VersionedFileSnapshot| {
+        resolve_hydration_entry(snapshot, OsStr::new("missing.txt"), Some(&identity))
+    };
+    assert!(matches!(resolve(&old), Err(error) if error.kind() == BackingErrorKind::InvalidData));
+
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".into(),
+            generation: "g2".into(),
+            changes: vec![NativeVersionedFileChange::new("CONFLICT.txt", None)],
+        })
+        .expect("remove conflicting alias");
+    let middle = backing.current();
+    let candidate = resolve(&middle)
+        .expect("equivalent aliases")
+        .expect("source");
+    assert_eq!(candidate.source_path.as_ref(), Some(&source_a));
+    assert!(resolve(&old).is_err());
+
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g2".into(),
+            generation: "g3".into(),
+            changes: vec![
+                NativeVersionedFileChange::new("FIRST.txt", None),
+                NativeVersionedFileChange::new(
+                    "ALIAS.txt",
+                    Some(versioned_file("ALIAS.txt", source_b.clone(), version(33))),
+                ),
+            ],
+        })
+        .expect("remove final aliases and replace content");
+    let current = backing.current();
+    assert!(resolve(&current).expect("old identity absent").is_none());
+    assert!(resolve(&middle).expect("pinned alias").is_some());
+    let replacement =
+        resolve_hydration_entry(&current, OsStr::new("missing.txt"), Some(&version(33)))
+            .expect("new content indexed")
+            .expect("replacement source");
+    assert_eq!(replacement.source_path.as_ref(), Some(&source_b));
+}
+
+#[test]
+fn pinned_hydration_caches_resolution_without_redirecting_other_paths() {
+    let mut files = C1Sources::new();
+    let source = files.add(b'A', 4);
+    let backing = NativeVersionedFileBacking::build(
+        "g1".into(),
+        [versioned_file("data.bin", source, version(17))],
+    )
+    .expect("backing");
+    let pin = PinnedVersionedFileBacking {
+        snapshot: backing.current(),
+        requested_version: None,
+        resolution: Default::default(),
+    };
+    assert!(pin.resolution.get().is_none());
+    assert!(c1_metadata(&pin).is_some());
+    let (path, cached) = pin.resolution.get().expect("metadata cached");
+    assert_eq!(path.as_os_str(), OsStr::new("data.bin"));
+    let cached = cached
+        .as_ref()
+        .expect("successful lookup")
+        .as_ref()
+        .expect("entry");
+    let missing = pin.get_placeholder(
+        PlaceholderRequest::new("missing.bin"),
+        BackingCompletion::new(|_| panic!("native metadata is inline")),
+    );
+    assert!(matches!(missing, BackingDispatch::Complete(Ok(None))));
+    let (_, retained) = pin.resolution.get().expect("original cache retained");
+    assert!(Arc::ptr_eq(
+        cached,
+        retained
+            .as_ref()
+            .expect("successful lookup")
+            .as_ref()
+            .expect("entry"),
+    ));
+}

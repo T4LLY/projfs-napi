@@ -6,12 +6,16 @@ use std::{
 
 use im::HashMap;
 
+mod content_index;
 mod delta;
+mod hydration;
 mod index;
-use index::{
-    parent_path, path_depth, resolve_components, resolve_hydration_entry, resolve_path,
-    sort_children,
-};
+use content_index::ContentIndex;
+use hydration::PinnedVersionedFileBacking;
+use index::{parent_path, path_depth, resolve_components, resolve_path, sort_children};
+
+#[cfg(test)]
+use index::resolve_hydration_entry;
 
 use crate::{
     namespace::{EntryKind, NamespaceEntry, PlaceholderInfo},
@@ -102,6 +106,7 @@ impl BackingSource for NativeVersionedFileBacking {
         Some(Arc::new(PinnedVersionedFileBacking {
             snapshot: self.current(),
             requested_version: version,
+            resolution: Default::default(),
         }))
     }
 
@@ -134,61 +139,18 @@ impl BackingSource for NativeVersionedFileBacking {
     }
 }
 
-/// Keeps generation mappings alive, not the caller-owned physical source files.
-struct PinnedVersionedFileBacking {
-    snapshot: Arc<VersionedFileSnapshot>,
-    requested_version: Option<PlaceholderVersion>,
-}
-
-impl BackingSource for PinnedVersionedFileBacking {
-    fn max_file_read_length(&self) -> u32 {
-        io::max_file_read_length()
-    }
-
-    fn get_placeholder(
-        &self,
-        request: PlaceholderRequest,
-        _completion: BackingCompletion<Option<PlaceholderInfo>>,
-    ) -> BackingDispatch<Option<PlaceholderInfo>> {
-        self.snapshot
-            .dispatch_placeholder_for_version(request, self.requested_version.as_ref())
-    }
-
-    fn enumerate_directory(
-        &self,
-        request: DirectoryEnumerationRequest,
-        _completion: BackingCompletion<Vec<NamespaceEntry>>,
-    ) -> BackingDispatch<Vec<NamespaceEntry>> {
-        self.snapshot.dispatch_directory(request)
-    }
-
-    fn read_file(
-        &self,
-        request: FileReadRequest,
-        completion: BackingCompletion<FileData>,
-    ) -> BackingDispatch<FileData> {
-        self.snapshot.dispatch_read_for_version(
-            request,
-            completion,
-            self.requested_version.as_ref(),
-        )
-    }
-}
-
 impl VersionedFileSnapshot {
     fn dispatch_placeholder(
         &self,
         request: PlaceholderRequest,
     ) -> BackingDispatch<Option<PlaceholderInfo>> {
-        self.dispatch_placeholder_for_version(request, None)
+        Self::dispatch_resolved_placeholder(self.resolve_request(request.path()))
     }
 
-    fn dispatch_placeholder_for_version(
-        &self,
-        request: PlaceholderRequest,
-        version: Option<&PlaceholderVersion>,
+    fn dispatch_resolved_placeholder(
+        resolved: Result<Option<Arc<VersionedEntry>>, BackingError>,
     ) -> BackingDispatch<Option<PlaceholderInfo>> {
-        match resolve_hydration_entry(self, request.path(), version) {
+        match resolved {
             Ok(entry) => BackingDispatch::complete(entry.map(|entry| entry.placeholder.clone())),
             Err(error) => BackingDispatch::fail(error),
         }
@@ -206,16 +168,15 @@ impl VersionedFileSnapshot {
         request: FileReadRequest,
         completion: BackingCompletion<FileData>,
     ) -> BackingDispatch<FileData> {
-        self.dispatch_read_for_version(request, completion, None)
+        Self::dispatch_resolved_read(self.resolve_request(request.path()), request, completion)
     }
 
-    fn dispatch_read_for_version(
-        &self,
+    fn dispatch_resolved_read(
+        resolved: Result<Option<Arc<VersionedEntry>>, BackingError>,
         request: FileReadRequest,
         completion: BackingCompletion<FileData>,
-        version: Option<&PlaceholderVersion>,
     ) -> BackingDispatch<FileData> {
-        let entry = match resolve_hydration_entry(self, request.path(), version) {
+        let entry = match resolved {
             Ok(Some(entry)) => entry,
             Ok(None) => {
                 return BackingDispatch::fail(BackingError::new(
@@ -248,6 +209,7 @@ struct VersionedFileSnapshot {
     generation: Arc<str>,
     entries: HashMap<PathBuf, Arc<VersionedEntry>>,
     children: HashMap<PathBuf, Arc<Vec<Arc<VersionedEntry>>>>,
+    content_index: ContentIndex,
 }
 
 impl VersionedFileSnapshot {
@@ -288,6 +250,7 @@ impl VersionedFileSnapshot {
 
         let mut indexed: HashMap<PathBuf, Arc<VersionedEntry>> = HashMap::new();
         let mut children: HashMap<PathBuf, Arc<Vec<Arc<VersionedEntry>>>> = HashMap::new();
+        let mut content_index = ContentIndex::default();
         let mut cursor = 0;
         while cursor < pending.len() {
             let depth = path_depth(&pending[cursor].path);
@@ -339,6 +302,7 @@ impl VersionedFileSnapshot {
                 entry.path = parent.join(&entry.name);
                 let entry = Arc::new(entry);
                 additions.entry(parent).or_default().push(entry.clone());
+                content_index.insert(entry.clone());
                 if indexed.insert(entry.path.clone(), entry).is_some() {
                     return Err("duplicate versioned projected path".to_owned());
                 }
@@ -363,6 +327,7 @@ impl VersionedFileSnapshot {
             generation: Arc::from(generation),
             entries: indexed,
             children,
+            content_index,
         })
     }
 

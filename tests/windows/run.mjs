@@ -11,12 +11,14 @@ const execFileAsync = promisify(execFile);
 const measureFileBacking = process.argv.includes("--measure-file-backing");
 const measureCallbackDuplicates = process.argv.includes("--measure-callback-duplicates");
 const measureFileBackingCaps = process.argv.includes("--measure-file-backing-caps");
+const measureVersionedDelta = process.argv.includes("--measure-versioned-delta");
 const requireSymlinkPrivilege = process.argv.includes("--require-symlink-privilege");
 
 const selectedModes = [
   measureFileBacking,
   measureCallbackDuplicates,
   measureFileBackingCaps,
+  measureVersionedDelta,
   requireSymlinkPrivilege,
 ].filter(Boolean).length;
 if (selectedModes > 1) {
@@ -59,7 +61,9 @@ if (process.platform !== "win32") {
       join(nativeOutput, nativeBinary),
     );
 
-    const tests = measureFileBacking
+    const tests = measureVersionedDelta
+      ? [join(testsDirectory, "versioned-delta.measure.mjs")]
+      : measureFileBacking
       ? [join(testsDirectory, "file-backing-contention.measure.mjs")]
       : measureFileBackingCaps
         ? [join(testsDirectory, "file-backing-cap-sweep.measure.mjs")]

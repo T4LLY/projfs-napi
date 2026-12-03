@@ -76,6 +76,7 @@ impl VersionedFileSnapshot {
 
         let mut entries = self.entries.clone();
         let mut children = self.children.clone();
+        let mut content_index = self.content_index.clone();
 
         let mut cursor = 0;
         while cursor < deletes.len() {
@@ -117,6 +118,7 @@ impl VersionedFileSnapshot {
                     ));
                 }
 
+                content_index.remove(&existing);
                 entries.remove(&effective_path);
                 children.remove(&effective_path);
                 let parent = parent_path(&effective_path);
@@ -205,7 +207,10 @@ impl VersionedFileSnapshot {
                     placeholder: entry.placeholder.clone(),
                     source_path: entry.source_path.clone(),
                 });
-                entries.insert(effective_path.clone(), entry.clone());
+                if let Some(previous) = entries.insert(effective_path.clone(), entry.clone()) {
+                    content_index.remove(&previous);
+                }
+                content_index.insert(entry.clone());
                 let batch_index = *batch_indices.entry(parent.clone()).or_insert_with(|| {
                     let index = parent_batches.len();
                     parent_batches.push((parent, Vec::new()));
@@ -226,6 +231,7 @@ impl VersionedFileSnapshot {
             generation: Arc::from(delta.generation),
             entries,
             children,
+            content_index,
         })
     }
 }

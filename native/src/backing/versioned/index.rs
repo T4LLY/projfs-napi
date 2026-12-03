@@ -11,11 +11,7 @@ use im::HashMap;
 use crate::windows::compare_file_names;
 
 use super::{parse_virtual_path, VersionedEntry, VersionedFileSnapshot};
-use crate::{
-    backing::{BackingError, BackingErrorKind},
-    namespace::EntryKind,
-    windows::PlaceholderVersion,
-};
+use crate::{backing::BackingError, windows::PlaceholderVersion};
 
 pub(super) fn resolve_path(
     children: &HashMap<PathBuf, Arc<Vec<Arc<VersionedEntry>>>>,
@@ -186,27 +182,7 @@ pub(super) fn resolve_hydration_entry(
         return Ok(by_path);
     }
 
-    // ProjFS may report the old name after a rename. If it was reused,
-    // the immutable ContentID identifies the correct current source.
-    // Only mismatches take this O(entries) fallback.
-    let mut matching = snapshot.entries.values().filter(|entry| {
-        entry.placeholder.metadata().kind() == EntryKind::File
-            && entry.placeholder.extended_info().is_none()
-            && entry.placeholder.version().same_content(version)
-    });
-    let candidate = matching.next().cloned();
-    if let Some(entry) = &candidate {
-        // Refuse conflicting physical sources for the same claimed identity.
-        if matching.any(|other| {
-            other.source_path != entry.source_path
-                || other.placeholder.metadata().file_size()
-                    != entry.placeholder.metadata().file_size()
-        }) {
-            return Err(BackingError::new(
-                BackingErrorKind::InvalidData,
-                "ambiguous projected ContentID for hydration",
-            ));
-        }
-    }
-    Ok(candidate)
+    // ProjFS may report the old name after a rename. Preserve the existing
+    // ContentID fallback contract, without scanning unrelated entries.
+    snapshot.content_index.resolve(version.content_id())
 }
