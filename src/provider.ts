@@ -83,6 +83,8 @@ export interface VirtualizationInstanceInfo {
 export interface Provider {
   /** Monotonic count of notification observations that failed before domain handling completed. */
   getNotificationObservationFailureCount(): bigint;
+  /** Count of diagnostic events discarded by the best-effort delivery bridge. */
+  getDiagnosticDroppedEventCount(): bigint;
   /** Purge the ProjFS negative-path cache and return the number of removed entries. */
   clearNegativePathCache(): number;
   /** Return the identifier and write alignment of the running virtualization instance. */
@@ -106,6 +108,7 @@ class ProviderImpl implements Provider {
   #retained: object | undefined;
   #releaseEventLoop: (() => void) | undefined;
   readonly #notificationObservationFailureCount: () => bigint;
+  readonly #diagnosticDroppedEventCount: () => bigint;
   #closing: Promise<void> | undefined;
 
   constructor(
@@ -113,11 +116,13 @@ class ProviderImpl implements Provider {
     retained: object,
     releaseEventLoop: () => void,
     notificationObservationFailureCount: () => bigint,
+    diagnosticDroppedEventCount: () => bigint,
   ) {
     this.#native = native;
     this.#retained = retained;
     this.#releaseEventLoop = releaseEventLoop;
     this.#notificationObservationFailureCount = notificationObservationFailureCount;
+    this.#diagnosticDroppedEventCount = diagnosticDroppedEventCount;
   }
 
   #requireNative(): NativeProviderHandle {
@@ -130,6 +135,10 @@ class ProviderImpl implements Provider {
 
   getNotificationObservationFailureCount(): bigint {
     return this.#notificationObservationFailureCount();
+  }
+
+  getDiagnosticDroppedEventCount(): bigint {
+    return this.#diagnosticDroppedEventCount();
   }
 
   clearNegativePathCache(): number {
@@ -260,7 +269,8 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
           }
         }
       },
-      notifications?.observationFailureCount ?? noNotificationObservationFailures,
+      notifications?.observationFailureCount ?? zeroCount,
+      diagnostics?.droppedEventCount ?? zeroCount,
     );
   } catch (error) {
     try {
@@ -277,7 +287,7 @@ export async function createProvider(options: ProviderOptions): Promise<Provider
   }
 }
 
-function noNotificationObservationFailures(): bigint {
+function zeroCount(): bigint {
   return 0n;
 }
 

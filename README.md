@@ -26,6 +26,10 @@ For versioned ordinary files, callers must use ContentIDs that identify immutabl
 
 Publication does not refresh existing placeholders or cached bytes. Keep old identities mapped to valid immutable sources for as long as cached placeholders need them, or use the existing explicit cached-item operations to make new content visible. A command already holding a snapshot retains its mapping until completion, but callers still own its physical source lifetime.
 
+## Best-effort diagnostics
+
+Diagnostic delivery is bounded per diagnostic handler: up to 1024 queued native events and up to 1024 unfinished JavaScript handler calls. Additional events are discarded rather than blocking a provider callback. Synchronous handlers release capacity immediately; asynchronous handlers release capacity when their promise settles, including rejection. `Provider.getDiagnosticDroppedEventCount()` reports the cumulative number of events discarded by admission limits or observed native enqueue failures (zero when diagnostics are disabled). Handler exceptions are still ignored; they are not counted as admission drops. The count can be queried after close without retaining the handler. If the native bridge reports an enqueue failure, it stops accepting diagnostic events for that handler.
+
 ## Performance tracing
 
 Native performance tracing is opt-in and is not included in normal builds. Build the addon with `npm run native:build:perf`, then run the workload from the directory where you want the trace written. Profiling builds create `trace-<epoch-micros>.json` in the process working directory; the file can be opened directly in Perfetto. Rebuild with `npm run native:build` to return to the normal addon.

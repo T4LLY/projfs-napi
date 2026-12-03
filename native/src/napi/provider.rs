@@ -177,14 +177,9 @@ impl NativeProviderHandle {
         let (deferred, promise) = env.create_deferred::<(), _>()?;
         if let Some(lifecycle) = self.lifecycle.as_mut() {
             let drain = lifecycle.begin_operation_drain();
-            if drain.is_idle() {
-                deferred.resolve(resolve_unit);
-            } else {
-                submit_native_operation(move || {
-                    drain.wait();
-                    deferred.resolve(resolve_unit);
-                })?;
-            }
+            // Complete on the final lease release instead of occupying a
+            // worker that may be needed by one of the operations being drained.
+            drain.on_idle(move || deferred.resolve(resolve_unit));
         } else {
             deferred.resolve(resolve_unit);
         }

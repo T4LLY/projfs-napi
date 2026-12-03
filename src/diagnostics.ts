@@ -78,6 +78,18 @@ export interface DiagnosticOptions {
 export interface PreparedDiagnostics {
   readonly handler: NativeDiagnosticHandlerHandle;
   readonly releaseEventLoop: () => void;
+  readonly droppedEventCount: () => bigint;
+}
+
+// The native bridge bounds queued events separately. Bound unsettled handler
+// promises as well, without delaying provider work or synchronous handlers.
+const MAX_PENDING_DIAGNOSTIC_HANDLERS = 1024;
+
+interface DiagnosticCountState {
+  nativeRef?: WeakRef<NativeDiagnosticHandlerHandle>;
+  nativeDropped: bigint;
+  handlerDropped: bigint;
+  pending: number;
 }
 
 const stages: Record<NativeDiagnosticStage, DiagnosticStage> = {
@@ -124,20 +136,58 @@ export function prepareDiagnostics(
   }
 
   const binding = loadNativeBinding();
-  const native = new binding.NativeDiagnosticHandler(createDiagnosticCallback(options));
+  const state: DiagnosticCountState = { nativeDropped: 0n, handlerDropped: 0n, pending: 0 };
+  const native = new binding.NativeDiagnosticHandler(createDiagnosticCallback(options, state));
+  state.nativeRef = new WeakRef(native);
   return {
     handler: native,
-    releaseEventLoop: () => native.releaseEventLoop(),
+    releaseEventLoop: () => {
+      try {
+        cacheNativeDroppedCount(native, state);
+      } finally {
+        native.releaseEventLoop();
+      }
+    },
+    droppedEventCount: createDroppedEventCounter(state),
+  };
+}
+
+function cacheNativeDroppedCount(native: NativeDiagnosticHandlerHandle, state: DiagnosticCountState): void {
+  const count = native.droppedEventCount();
+  if (count > state.nativeDropped) state.nativeDropped = count;
+}
+
+function createDroppedEventCounter(state: DiagnosticCountState): () => bigint {
+  // Retain only counters and a weak reference, not the handler or native wrapper.
+  return () => {
+    const native = state.nativeRef?.deref();
+    if (native !== undefined) cacheNativeDroppedCount(native, state);
+    return state.nativeDropped + state.handlerDropped;
   };
 }
 
 function createDiagnosticCallback(
   options: DiagnosticOptions,
+  state: DiagnosticCountState,
 ): (event: NativeDiagnosticEvent) => void {
   return (event) => {
+    if (state.pending >= MAX_PENDING_DIAGNOSTIC_HANDLERS) {
+      state.handlerDropped += 1n;
+      return;
+    }
+    state.pending += 1;
     try {
-      void Promise.resolve(options.handler(fromNativeDiagnosticEvent(event))).catch(() => {});
+      const result = options.handler(fromNativeDiagnosticEvent(event));
+      if (result === undefined) {
+        state.pending -= 1;
+      } else {
+        void Promise.resolve(result).then(
+          () => { state.pending -= 1; },
+          () => { state.pending -= 1; },
+        );
+      }
     } catch {
+      state.pending -= 1;
       // Diagnostics must never alter provider behavior.
     }
   };

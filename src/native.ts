@@ -123,6 +123,7 @@ export interface NativeDiagnosticEvent {
 }
 
 export interface NativeDiagnosticHandlerHandle {
+  droppedEventCount(): bigint;
   releaseEventLoop(): void;
 }
 
@@ -317,8 +318,8 @@ interface NativeBinding {
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-const NATIVE_API_VERSION = 16;
-const NATIVE_PACKAGE_VERSION = "0.0.7";
+const NATIVE_API_VERSION = 17;
+const NATIVE_PACKAGE_VERSION = "0.0.8";
 
 function platformBinaryName(): string {
   if (process.platform !== "win32") {

@@ -1,5 +1,5 @@
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     Arc,
 };
 
@@ -15,6 +15,10 @@ use crate::diagnostics::{
 };
 
 use super::{notification::NativeNotificationKind, unref_threadsafe_function};
+
+// Bound admission before calling napi-rs: 3.12.4 does not reclaim its boxed
+// callback data when napi_call_threadsafe_function rejects an enqueue.
+const MAX_PENDING_DIAGNOSTICS: usize = 1024;
 
 type DiagnosticCallback =
     ThreadsafeFunction<NativeDiagnosticEvent, (), NativeDiagnosticEvent, Status, false>;
@@ -144,8 +148,14 @@ impl NativeDiagnosticHandlerHandle {
                 next_sequence: AtomicU64::new(1),
                 event_loop_released: AtomicBool::new(false),
                 callback,
+                admission: Arc::new(DiagnosticAdmission::default()),
             }),
         }
+    }
+
+    #[napi]
+    pub fn dropped_event_count(&self) -> BigInt {
+        BigInt::from(self.inner.admission.dropped.load(Ordering::Relaxed))
     }
 
     #[napi]
@@ -164,6 +174,47 @@ struct NapiDiagnosticSink {
     next_sequence: AtomicU64,
     event_loop_released: AtomicBool,
     callback: Arc<DiagnosticCallback>,
+    admission: Arc<DiagnosticAdmission>,
+}
+
+#[derive(Default)]
+struct DiagnosticAdmission {
+    pending: AtomicUsize,
+    dropped: AtomicU64,
+    failed: AtomicBool,
+}
+
+impl DiagnosticAdmission {
+    fn record_drop(&self) {
+        let _ = self
+            .dropped
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                Some(count.saturating_add(1))
+            });
+    }
+
+    fn reserve(self: &Arc<Self>) -> Option<DiagnosticPermit> {
+        if self.failed.load(Ordering::Acquire)
+            || self
+                .pending
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                    (count < MAX_PENDING_DIAGNOSTICS).then_some(count + 1)
+                })
+                .is_err()
+        {
+            self.record_drop();
+            return None;
+        }
+        Some(DiagnosticPermit(self.clone()))
+    }
+}
+
+struct DiagnosticPermit(Arc<DiagnosticAdmission>);
+
+impl Drop for DiagnosticPermit {
+    fn drop(&mut self) {
+        self.0.pending.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl NapiDiagnosticSink {
@@ -185,9 +236,45 @@ impl DiagnosticSink for NapiDiagnosticSink {
         else {
             return;
         };
-        let _ = self.callback.call(
+        let Some(permit) = self.admission.reserve() else {
+            return;
+        };
+        let status = self.callback.call_with_return_value(
             NativeDiagnosticEvent::from_core(sequence, event),
             ThreadsafeFunctionCallMode::NonBlocking,
+            move |_, _| {
+                drop(permit);
+                Ok(())
+            },
         );
+        if status != Status::Ok {
+            // Stop further submissions on bridge failure. In particular, do
+            // not repeatedly allocate payloads for a closing Node environment.
+            self.admission.failed.store(true, Ordering::Release);
+            self.admission.record_drop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_admission_drops_overflow_and_reuses_released_capacity() {
+        let admission = Arc::new(DiagnosticAdmission::default());
+        let mut permits = (0..MAX_PENDING_DIAGNOSTICS)
+            .map(|_| admission.reserve().expect("available capacity"))
+            .collect::<Vec<_>>();
+        assert!(admission.reserve().is_none());
+        assert_eq!(admission.dropped.load(Ordering::Relaxed), 1);
+        drop(permits.pop());
+        permits.push(admission.reserve().expect("released capacity"));
+        assert!(admission.reserve().is_none());
+        drop(permits);
+        assert_eq!(admission.pending.load(Ordering::Relaxed), 0);
+        admission.failed.store(true, Ordering::Release);
+        assert!(admission.reserve().is_none());
+        assert_eq!(admission.dropped.load(Ordering::Relaxed), 3);
     }
 }

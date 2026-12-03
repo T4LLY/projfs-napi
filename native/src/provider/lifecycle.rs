@@ -53,13 +53,12 @@ pub(crate) enum LifecycleState {
     Stopped,
 }
 
-#[derive(Debug)]
 struct OperationState {
     accepting: bool,
     active: usize,
+    idle_callbacks: Vec<Box<dyn FnOnce() + Send>>,
 }
 
-#[derive(Debug)]
 struct OperationTracker {
     state: Mutex<OperationState>,
     idle: Condvar,
@@ -71,6 +70,7 @@ impl Default for OperationTracker {
             state: Mutex::new(OperationState {
                 accepting: true,
                 active: 0,
+                idle_callbacks: Vec::new(),
             }),
             idle: Condvar::new(),
         }
@@ -79,7 +79,7 @@ impl Default for OperationTracker {
 
 impl OperationTracker {
     // Poison recovery is intentional for this tracker. Its guarded state is
-    // only two scalar values updated without invoking external/provider code;
+    // scalar values and idle callbacks; no callback runs under the lock;
     // it has no secondary index or command-phase graph to reconstruct. This is
     // different from CommandCoordinator, whose poisoned registry fails closed.
     fn acquire(
@@ -117,12 +117,18 @@ impl OperationTracker {
         state.accepting = false;
     }
 
-    fn is_idle(&self) -> bool {
-        self.state
+    fn on_idle(&self, callback: impl FnOnce() + Send + 'static) {
+        let mut state = self
+            .state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .active
-            == 0
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        debug_assert!(!state.accepting, "drain must stop admission first");
+        if state.active == 0 {
+            drop(state);
+            callback();
+        } else {
+            state.idle_callbacks.push(Box::new(callback));
+        }
     }
 
     fn wait_for_idle(&self) {
@@ -146,7 +152,14 @@ impl OperationTracker {
         debug_assert!(state.active > 0, "provider operation lease underflow");
         state.active -= 1;
         if state.active == 0 {
+            let callbacks = std::mem::take(&mut state.idle_callbacks);
             self.idle.notify_all();
+            drop(state);
+            for callback in callbacks {
+                // A failing completion must not prevent other drain waiters
+                // from being notified, or unwind through a lease destructor.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback));
+            }
         }
     }
 }
@@ -173,12 +186,8 @@ pub(crate) struct ProviderOperationDrain {
 }
 
 impl ProviderOperationDrain {
-    pub(crate) fn is_idle(&self) -> bool {
-        self.tracker.is_idle()
-    }
-
-    pub(crate) fn wait(self) {
-        self.tracker.wait_for_idle();
+    pub(crate) fn on_idle(self, callback: impl FnOnce() + Send + 'static) {
+        self.tracker.on_idle(callback);
     }
 }
 
@@ -314,7 +323,6 @@ mod tests {
             mpsc::{self, TryRecvError},
             Arc,
         },
-        thread,
         time::Duration,
     };
 
@@ -327,6 +335,9 @@ mod tests {
         let lease = tracker
             .acquire(VirtualizationContextRef::for_test())
             .expect("initial lease");
+        let second_lease = tracker
+            .acquire(VirtualizationContextRef::for_test())
+            .expect("second lease");
         tracker.stop_accepting();
 
         assert!(matches!(
@@ -337,25 +348,27 @@ mod tests {
             })
         ));
 
-        let (entered_tx, entered_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         let drain = ProviderOperationDrain {
             tracker: tracker.clone(),
         };
-        assert!(!drain.is_idle());
-        let waiter = thread::spawn(move || {
-            entered_tx.send(()).expect("announce wait");
-            drain.wait();
+        let callback_tracker = tracker.clone();
+        drain.on_idle(move || {
+            assert!(callback_tracker.state.try_lock().is_ok());
             done_tx.send(()).expect("announce idle");
         });
-
-        entered_rx.recv().expect("drain waiter entered");
         assert_eq!(done_rx.try_recv(), Err(TryRecvError::Empty));
         drop(lease);
+        assert_eq!(done_rx.try_recv(), Err(TryRecvError::Empty));
+        drop(second_lease);
         done_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("drain unblocks after final lease");
-        waiter.join().expect("drain waiter");
+        let (idle_tx, idle_rx) = mpsc::channel();
+        ProviderOperationDrain { tracker }.on_idle(move || {
+            idle_tx.send(()).expect("already idle");
+        });
+        idle_rx.try_recv().expect("immediate idle completion");
     }
 
     #[test]
@@ -369,7 +382,7 @@ mod tests {
         };
 
         assert_eq!(lifecycle.state, LifecycleState::Running);
-        lifecycle.begin_operation_drain().wait();
+        lifecycle.begin_operation_drain().on_idle(|| {});
         assert_eq!(lifecycle.state, LifecycleState::Stopping);
 
         lifecycle.close();
