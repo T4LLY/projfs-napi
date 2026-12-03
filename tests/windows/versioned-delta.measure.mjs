@@ -19,6 +19,7 @@ function entryCount() {
 }
 
 async function measure(backing, delta) {
+  const rssBeforeBytes = process.memoryUsage.rss();
   const queuedAt = performance.now();
   const nextTurn = new Promise((resolve) => {
     setImmediate(() => resolve(performance.now() - queuedAt));
@@ -26,22 +27,33 @@ async function measure(backing, delta) {
   const start = performance.now();
   backing.applyDelta(delta);
   const applyMs = performance.now() - start;
-  return { applyMs, nextTurnMs: await nextTurn };
+  const rssAfterBytes = process.memoryUsage.rss();
+  return { applyMs, nextTurnMs: await nextTurn, rssBeforeBytes, rssAfterBytes };
 }
 
 test("measure synchronous versioned delta publication and next event-loop turn", async () => {
+  const count = entryCount();
+  const sourceMode = process.env.PROJFS_DELTA_MEASURE_SOURCE_MODE ?? "shared";
+  if (sourceMode !== "shared" && sourceMode !== "distinct") {
+    throw new Error("PROJFS_DELTA_MEASURE_SOURCE_MODE must be shared or distinct");
+  }
   const current = await fixture();
-  const sourcePath = join(current.backing, "data.bin");
+  const sourceCount = sourceMode === "shared" ? 1 : count;
+  const sourcePaths = [];
   const bytes = Buffer.from("data");
   let provider;
   try {
-    await writeFile(sourcePath, bytes);
-    await chmod(sourcePath, 0o444);
-    const count = entryCount();
+    for (let index = 0; index < sourceCount; index++) {
+      const sourcePath = join(current.backing, `data-${index}.bin`);
+      sourcePaths.push(sourcePath);
+      await writeFile(sourcePath, bytes);
+      await chmod(sourcePath, 0o444);
+    }
     const changes = Array.from({ length: count }, (_, index) => {
       const entry = fileEntry(bytes);
       // Distinct content IDs isolate index cost from pathological alias groups.
       new DataView(entry.version.contentId.buffer).setUint32(0, index, true);
+      const sourcePath = sourcePaths[sourceMode === "shared" ? 0 : index];
       return { path: `entry-${index}.bin`, value: { entry, sourcePath } };
     });
     const backing = new VersionedFileBackingStore({ generation: "g1", entries: [] });
@@ -60,10 +72,12 @@ test("measure synchronous versioned delta publication and next event-loop turn",
       baseGeneration: "g3", generation: "g4", changes: changes.map(({ path }) => ({ path })),
     });
     assert.equal(backing.generation, "g4");
-    console.log(JSON.stringify({ entries: count, insert, replace, remove }));
+    console.log(JSON.stringify({ entries: count, sourceMode, sourceCount, insert, replace, remove }));
   } finally {
     await provider?.close();
-    await chmod(sourcePath, 0o666).catch(() => {});
+    for (const sourcePath of sourcePaths) {
+      await chmod(sourcePath, 0o666).catch(() => {});
+    }
     await current.cleanup();
   }
 });

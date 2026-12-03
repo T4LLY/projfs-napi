@@ -22,6 +22,7 @@ export type NativeCallbackBackingHandle = NativeCallbackBacking
 
 export declare class NativeDiagnosticHandler {
   constructor(callback: DiagnosticCallback)
+  droppedEventCount(): bigint
   releaseEventLoop(): void
 }
 export type NativeDiagnosticHandlerHandle = NativeDiagnosticHandler

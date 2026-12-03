@@ -399,17 +399,6 @@ impl VersionedFileSnapshot {
     }
 }
 
-fn parse_entry(input: NativeFileEntry) -> Result<VersionedEntry, String> {
-    let entry = parse_entry_unvalidated(input)?;
-    source_validation::validate_immutable_source(
-        &entry.path,
-        &entry.placeholder,
-        entry.source_path.as_ref(),
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(entry)
-}
-
 fn parse_entry_unvalidated(input: NativeFileEntry) -> Result<VersionedEntry, String> {
     let (path, placeholder, source_path) = input.into_parts();
     let components = parse_virtual_path(path.as_os_str(), false).map_err(|detail| {

@@ -7,6 +7,8 @@ use std::{
 use super::*;
 use crate::{namespace::EntryMetadata, windows::PlaceholderVersion};
 
+mod delta_source_validation;
+
 fn version(byte: u8) -> PlaceholderVersion {
     PlaceholderVersion::new([byte; 128], [byte.wrapping_add(1); 128])
 }

@@ -13,6 +13,7 @@ use crate::namespace::{EntryKind, PlaceholderInfo};
 use super::NativeFileBackingBuildError;
 
 const SOURCE_VALIDATION_MAX_WORKERS: usize = 8;
+type SourceObservations = Vec<Result<SourceObservation, String>>;
 
 /// Freeze a regular file's source path before metadata validation and storage.
 /// Do not canonicalize: the immutable-source policy must still see and reject
@@ -61,6 +62,14 @@ pub(in crate::backing) fn validate_immutable_sources<'a>(
 fn validate_sources_with_policy<'a>(
     entries: impl IntoIterator<Item = (&'a Path, &'a PlaceholderInfo, Option<&'a PathBuf>)>,
     policy: SourceValidationPolicy,
+) -> Result<(), NativeFileBackingBuildError> {
+    validate_sources_with_observer(entries, policy, observe_sources)
+}
+
+fn validate_sources_with_observer<'a>(
+    entries: impl IntoIterator<Item = (&'a Path, &'a PlaceholderInfo, Option<&'a PathBuf>)>,
+    policy: SourceValidationPolicy,
+    observe: impl FnOnce(&[PathBuf], SourceValidationPolicy) -> SourceObservations,
 ) -> Result<(), NativeFileBackingBuildError> {
     let _source_validation = crate::perf_trace::perf_span!("source-validation").entered();
     enum Validation {
@@ -112,7 +121,7 @@ fn validate_sources_with_policy<'a>(
         validations.push(validation);
     }
 
-    let observations = observe_sources(&source_paths, policy);
+    let observations = observe(&source_paths, policy);
     for validation in validations {
         match validation {
             Validation::None => {}
@@ -172,10 +181,7 @@ impl SourceObservation {
     }
 }
 
-fn observe_sources(
-    source_paths: &[PathBuf],
-    policy: SourceValidationPolicy,
-) -> Vec<Result<SourceObservation, String>> {
+fn observe_sources(source_paths: &[PathBuf], policy: SourceValidationPolicy) -> SourceObservations {
     if source_paths.is_empty() {
         return Vec::new();
     }
@@ -264,14 +270,6 @@ pub(super) fn validate_source(
     source_path: Option<&PathBuf>,
 ) -> Result<(), NativeFileBackingBuildError> {
     validate_sources(std::iter::once((virtual_path, placeholder, source_path)))
-}
-
-pub(in crate::backing) fn validate_immutable_source(
-    virtual_path: &Path,
-    placeholder: &PlaceholderInfo,
-    source_path: Option<&PathBuf>,
-) -> Result<(), NativeFileBackingBuildError> {
-    validate_immutable_sources(std::iter::once((virtual_path, placeholder, source_path)))
 }
 
 #[cfg(test)]

@@ -12,8 +12,8 @@ use super::{
         normalize_declared_path, parent_path, path_depth, resolve_path,
         update_parent_children_batch, validate_unique_paths,
     },
-    parse_entry, validate_generation, NativeVersionedFileDelta, VersionedEntry,
-    VersionedFileSnapshot,
+    parse_entry_unvalidated, source_validation, validate_generation, NativeVersionedFileDelta,
+    VersionedEntry, VersionedFileSnapshot,
 };
 
 /// Child changes grouped under one parent directory while applying a delta.
@@ -38,7 +38,11 @@ impl VersionedFileSnapshot {
         let mut deletes = Vec::new();
         let mut upserts = Vec::new();
         let mut declared_paths = Vec::with_capacity(delta.changes.len());
-        for change in delta.changes {
+        // Stop at the first structural error, but validate every preceding
+        // source (including a mismatched entry) before reporting that error.
+        // This preserves the original input-order error precedence while
+        // sharing each source observation across the entire parsed prefix.
+        let parse_result = delta.changes.into_iter().try_for_each(|change| {
             let path = normalize_declared_path(&change.path)?;
             if !seen.insert(path.clone()) {
                 return Err(format!(
@@ -50,18 +54,35 @@ impl VersionedFileSnapshot {
             match change.entry {
                 None => deletes.push(Change::Delete(path)),
                 Some(entry) => {
-                    let parsed = Arc::new(parse_entry(entry)?);
-                    if parsed.path != path {
-                        return Err(format!(
+                    let parsed = Arc::new(parse_entry_unvalidated(entry)?);
+                    let mismatch = (parsed.path != path).then(|| {
+                        format!(
                             "versioned file delta entry path mismatch: expected {}, got {}",
                             path.display(),
                             parsed.path.display(),
-                        ));
-                    }
+                        )
+                    });
                     upserts.push(Change::Upsert(path, parsed));
+                    if let Some(error) = mismatch {
+                        return Err(error);
+                    }
                 }
             }
-        }
+            Ok(())
+        });
+
+        source_validation::validate_immutable_sources(upserts.iter().map(|change| {
+            let Change::Upsert(_, entry) = change else {
+                unreachable!()
+            };
+            (
+                entry.path.as_path(),
+                &entry.placeholder,
+                entry.source_path.as_ref(),
+            )
+        }))
+        .map_err(|error| error.to_string())?;
+        parse_result?;
 
         validate_unique_paths(&mut declared_paths)?;
 
