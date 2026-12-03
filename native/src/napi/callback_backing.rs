@@ -1,23 +1,22 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard,
     },
 };
 
 use ::napi::{
-    Env, Status,
     bindgen_prelude::{BigInt, Buffer},
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
+    Env, Status,
 };
 use napi_derive::napi;
 
 use crate::{
     backing::{
         BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingRetirement,
-        BackingSource,
-        DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
+        BackingSource, DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
     },
     namespace::{NamespaceEntry, PlaceholderInfo},
 };
@@ -25,15 +24,15 @@ use crate::{
 use super::{
     diagnostics::NativeDiagnosticHandlerHandle,
     notification::{
-        NativeNotificationHandlerHandle, NativeNotificationMapping, notification_registration,
+        notification_registration, NativeNotificationHandlerHandle, NativeNotificationMapping,
     },
     provider::{start_provider, NativeProviderHandle},
-    unref_threadsafe_function,
     types::{
         file_data_from_buffer, NativeBackingError, NativeDirectoryEnumerationRequest,
         NativeFileReadRequest, NativeNamespaceEntry, NativePlaceholderInfo,
         NativePlaceholderRequest, NativeProviderStartOptions,
     },
+    unref_threadsafe_function,
 };
 
 // These callbacks carry only request values. `CalleeHandled = false` is
@@ -132,13 +131,17 @@ impl NativeCallbackBackingHandle {
         notification_mappings: Option<Vec<NativeNotificationMapping>>,
         diagnostic_handler: Option<&NativeDiagnosticHandlerHandle>,
     ) -> ::napi::Result<NativeProviderHandle> {
-        let notifications =
-            notification_registration(notification_handler, notification_mappings)?;
+        let notifications = notification_registration(notification_handler, notification_mappings)?;
         let diagnostics = diagnostic_handler.map(NativeDiagnosticHandlerHandle::sink);
-        start_provider(root, self.inner.clone(), options, notifications, diagnostics)
+        start_provider(
+            root,
+            self.inner.clone(),
+            options,
+            notifications,
+            diagnostics,
+        )
     }
 }
-
 
 struct PendingFileRead {
     expected_length: u32,
@@ -290,10 +293,7 @@ impl CallbackBacking {
             return BackingDispatch::fail(dispatch_error("placeholder", status));
         }
 
-        BackingDispatch::pending_with(pending_retirement(
-            &self.pending_placeholders,
-            request_id,
-        ))
+        BackingDispatch::pending_with(pending_retirement(&self.pending_placeholders, request_id))
     }
 
     fn dispatch_directory(
@@ -319,10 +319,7 @@ impl CallbackBacking {
             return BackingDispatch::fail(dispatch_error("directory enumeration", status));
         }
 
-        BackingDispatch::pending_with(pending_retirement(
-            &self.pending_directories,
-            request_id,
-        ))
+        BackingDispatch::pending_with(pending_retirement(&self.pending_directories, request_id))
     }
 
     fn dispatch_file_read(
@@ -356,10 +353,7 @@ impl CallbackBacking {
             return BackingDispatch::fail(dispatch_error("file read", status));
         }
 
-        BackingDispatch::pending_with(pending_retirement(
-            &self.pending_file_reads,
-            request_id,
-        ))
+        BackingDispatch::pending_with(pending_retirement(&self.pending_file_reads, request_id))
     }
 }
 
@@ -490,15 +484,13 @@ mod tests {
         let completion = BackingCompletion::new(move |_: Result<FileData, BackingError>| {
             *sink.lock().expect("test mutex") = true;
         });
-        let pending = Arc::new(Mutex::new(HashMap::from([
-            (
-                9,
-                PendingFileRead {
-                    expected_length: 1,
-                    completion,
-                },
-            ),
-        ])));
+        let pending = Arc::new(Mutex::new(HashMap::from([(
+            9,
+            PendingFileRead {
+                expected_length: 1,
+                completion,
+            },
+        )])));
         let retirement = pending_retirement(&pending, 9);
 
         retirement.retire();

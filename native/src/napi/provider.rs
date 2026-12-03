@@ -1,20 +1,20 @@
 use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 use ::napi::{
-    Env,
     bindgen_prelude::{Buffer, Object},
+    Env,
 };
 use napi_derive::napi;
 
 use crate::{
     backing::BackingSource,
     diagnostics::SharedDiagnosticSink,
-    notification::NotificationRegistration,
     namespace::{delete_cached_item, update_cached_item},
+    notification::NotificationRegistration,
     provider::{CommandCoordinator, ProviderLifecycle, ProviderRuntime},
     windows::{
-        PlaceholderVersion, VirtualizationInstanceId,
-        mark_directory_as_placeholder as mark_directory_placeholder,
+        mark_directory_as_placeholder as mark_directory_placeholder, PlaceholderVersion,
+        VirtualizationInstanceId,
     },
 };
 
@@ -47,9 +47,10 @@ pub fn mark_directory_as_placeholder(
             ));
         }
     };
-    let instance_id = VirtualizationInstanceId::from_u128(u128::from_be_bytes(
-        exact_bytes::<16>(instance_id, "instanceId")?,
-    ));
+    let instance_id = VirtualizationInstanceId::from_u128(u128::from_be_bytes(exact_bytes::<16>(
+        instance_id,
+        "instanceId",
+    )?));
     let root = PathBuf::from(root);
     let target = target_path.map(PathBuf::from);
 
@@ -130,9 +131,9 @@ impl NativeProviderHandle {
                 update_cached_item(lease.context(), path.as_os_str(), &placeholder, policy);
             drop(lease);
             match result {
-                Ok(result) => deferred.resolve(move |_| {
-                    Ok(NativeCachedItemMutationResult::from_core(result))
-                }),
+                Ok(result) => {
+                    deferred.resolve(move |_| Ok(NativeCachedItemMutationResult::from_core(result)))
+                }
                 Err(error) => deferred.reject(state_error(error)),
             }
         })?;
@@ -161,9 +162,9 @@ impl NativeProviderHandle {
             let result = delete_cached_item(lease.context(), path.as_os_str(), policy);
             drop(lease);
             match result {
-                Ok(result) => deferred.resolve(move |_| {
-                    Ok(NativeCachedItemMutationResult::from_core(result))
-                }),
+                Ok(result) => {
+                    deferred.resolve(move |_| Ok(NativeCachedItemMutationResult::from_core(result)))
+                }
                 Err(error) => deferred.reject(state_error(error)),
             }
         })?;

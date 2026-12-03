@@ -7,8 +7,8 @@ use crate::{
     diagnostics::SharedDiagnosticSink,
     notification::NotificationRegistration,
     windows::{
-        ProjectedFsError, RequiredCallbacks, Result, StartVirtualizingOptions,
-        VirtualizationContext, VirtualizationContextRef, start_virtualizing,
+        start_virtualizing, ProjectedFsError, RequiredCallbacks, Result, StartVirtualizingOptions,
+        VirtualizationContext, VirtualizationContextRef,
     },
 };
 
@@ -86,7 +86,10 @@ impl OperationTracker {
         self: &Arc<Self>,
         context: VirtualizationContextRef,
     ) -> Result<ProviderContextLease> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !state.accepting {
             return Err(ProjectedFsError::InvalidNativeState {
                 operation: "provider operation",
@@ -107,7 +110,10 @@ impl OperationTracker {
     }
 
     fn stop_accepting(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.accepting = false;
     }
 
@@ -120,7 +126,10 @@ impl OperationTracker {
     }
 
     fn wait_for_idle(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         while state.active != 0 {
             state = self
                 .idle
@@ -130,7 +139,10 @@ impl OperationTracker {
     }
 
     fn release(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         debug_assert!(state.active > 0, "provider operation lease underflow");
         state.active -= 1;
         if state.active == 0 {
@@ -252,12 +264,13 @@ impl ProviderLifecycle {
     }
 
     pub(crate) fn clear_negative_path_cache(&self) -> Result<u32> {
-        let context = self.context.as_ref().ok_or(
-            crate::windows::ProjectedFsError::InvalidNativeState {
-                operation: "PrjClearNegativePathCache",
-                detail: "provider is not running",
-            },
-        )?;
+        let context =
+            self.context
+                .as_ref()
+                .ok_or(crate::windows::ProjectedFsError::InvalidNativeState {
+                    operation: "PrjClearNegativePathCache",
+                    detail: "provider is not running",
+                })?;
         context.clear_negative_path_cache()
     }
 
@@ -298,8 +311,8 @@ impl Drop for ProviderLifecycle {
 mod tests {
     use std::{
         sync::{
-            Arc,
             mpsc::{self, TryRecvError},
+            Arc,
         },
         thread,
         time::Duration,

@@ -5,10 +5,7 @@ use std::{
 };
 
 use super::*;
-use crate::{
-    namespace::EntryMetadata,
-    windows::PlaceholderVersion,
-};
+use crate::{namespace::EntryMetadata, windows::PlaceholderVersion};
 
 fn version(byte: u8) -> PlaceholderVersion {
     PlaceholderVersion::new([byte; 128], [byte.wrapping_add(1); 128])
@@ -18,8 +15,7 @@ fn directory(path: &str) -> NativeFileEntry {
     NativeFileEntry::new(
         path,
         PlaceholderInfo::new(
-            EntryMetadata::new(EntryKind::Directory, 0, 0, 0, 0, 0, 0)
-                .expect("metadata"),
+            EntryMetadata::new(EntryKind::Directory, 0, 0, 0, 0, 0, 0).expect("metadata"),
             version(1),
         ),
         None,
@@ -51,7 +47,9 @@ fn file(path: &str, source_path: PathBuf, size: u64) -> NativeFileEntry {
 }
 
 fn set_read_only(path: &Path, read_only: bool) {
-    let mut permissions = fs::metadata(path).expect("temp file metadata").permissions();
+    let mut permissions = fs::metadata(path)
+        .expect("temp file metadata")
+        .permissions();
     permissions.set_readonly(read_only);
     fs::set_permissions(path, permissions).expect("set temp file read-only state");
 }
@@ -77,8 +75,8 @@ fn remove_temp_file(path: &Path) {
 
 #[test]
 fn delta_advances_only_from_the_current_generation() {
-    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")])
-        .expect("backing");
+    let backing =
+        NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")]).expect("backing");
     backing
         .apply_delta(NativeVersionedFileDelta {
             base_generation: "g1".to_owned(),
@@ -108,13 +106,16 @@ fn build_accepts_parent_casing_through_projfs_name_comparison() {
     )
     .expect("backing");
     let snapshot = backing.current();
-    assert!(snapshot.resolve_request(OsStr::new("SRC\\NESTED")).expect("lookup").is_some());
+    assert!(snapshot
+        .resolve_request(OsStr::new("SRC\\NESTED"))
+        .expect("lookup")
+        .is_some());
 }
 
 #[test]
 fn delta_rejects_case_insensitive_duplicate_paths() {
-    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")])
-        .expect("backing");
+    let backing =
+        NativeVersionedFileBacking::build("g1".to_owned(), [directory("src")]).expect("backing");
     let result = backing.apply_delta(NativeVersionedFileDelta {
         base_generation: "g1".to_owned(),
         generation: "g2".to_owned(),
@@ -308,25 +309,19 @@ fn delta_batches_wide_sibling_mutations_without_changing_namespace_semantics() {
 
 #[test]
 fn delta_preserves_depth_order_when_batching_parent_updates() {
-    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("root")])
-        .expect("backing");
+    let backing =
+        NativeVersionedFileBacking::build("g1".to_owned(), [directory("root")]).expect("backing");
     backing
         .apply_delta(NativeVersionedFileDelta {
             base_generation: "g1".to_owned(),
             generation: "g2".to_owned(),
             changes: vec![
-                NativeVersionedFileChange::new(
-                    "root\\parent",
-                    Some(directory("root\\parent")),
-                ),
+                NativeVersionedFileChange::new("root\\parent", Some(directory("root\\parent"))),
                 NativeVersionedFileChange::new(
                     "root\\parent\\child",
                     Some(directory("root\\parent\\child")),
                 ),
-                NativeVersionedFileChange::new(
-                    "root\\sibling",
-                    Some(directory("root\\sibling")),
-                ),
+                NativeVersionedFileChange::new("root\\sibling", Some(directory("root\\sibling"))),
             ],
         })
         .expect("add nested delta");
@@ -368,11 +363,8 @@ fn delta_preserves_depth_order_when_batching_parent_updates() {
 fn build_accepts_read_only_versioned_source() {
     let source = temp_file(b"abc");
 
-    NativeVersionedFileBacking::build(
-        "g1".to_owned(),
-        [file("file.bin", source.clone(), 3)],
-    )
-    .expect("read-only versioned source");
+    NativeVersionedFileBacking::build("g1".to_owned(), [file("file.bin", source.clone(), 3)])
+        .expect("read-only versioned source");
 
     remove_temp_file(&source);
 }
@@ -382,10 +374,8 @@ fn build_rejects_writable_versioned_source() {
     let source = temp_file(b"abc");
     set_read_only(&source, false);
 
-    let result = NativeVersionedFileBacking::build(
-        "g1".to_owned(),
-        [file("file.bin", source.clone(), 3)],
-    );
+    let result =
+        NativeVersionedFileBacking::build("g1".to_owned(), [file("file.bin", source.clone(), 3)]);
     let error = match result {
         Ok(_) => panic!("writable versioned source must be rejected"),
         Err(error) => error,
@@ -398,8 +388,8 @@ fn build_rejects_writable_versioned_source() {
 
 #[test]
 fn delta_rejects_writable_versioned_source_without_advancing_generation() {
-    let backing = NativeVersionedFileBacking::build("g1".to_owned(), [directory("root")])
-        .expect("backing");
+    let backing =
+        NativeVersionedFileBacking::build("g1".to_owned(), [directory("root")]).expect("backing");
     let source = temp_file(b"abc");
     set_read_only(&source, false);
 
@@ -831,11 +821,7 @@ fn hydration_pin_retains_snapshot_only_until_its_view_is_dropped() {
     );
 }
 
-fn versioned_file(
-    path: &str,
-    source: PathBuf,
-    id: PlaceholderVersion,
-) -> NativeFileEntry {
+fn versioned_file(path: &str, source: PathBuf, id: PlaceholderVersion) -> NativeFileEntry {
     NativeFileEntry::new(
         path,
         PlaceholderInfo::new(
@@ -860,22 +846,40 @@ fn hydration_uses_original_content_after_rename_and_source_path_reuse() {
     let renamed_identity = PlaceholderVersion::new([55; 128], [18; 128]);
     let backing = NativeVersionedFileBacking::build(
         "g1".to_owned(),
-        [versioned_file("original.txt", original_source.clone(), old_identity.clone())],
-    ).expect("original backing");
-    backing.apply_delta(NativeVersionedFileDelta {
-        base_generation: "g1".into(),
-        generation: "g2".into(),
-        changes: vec![
-            NativeVersionedFileChange::new("original.txt", Some(versioned_file(
-                "original.txt", replacement_source, newer_identity.clone(),
-            ))),
-            NativeVersionedFileChange::new("renamed.txt", Some(versioned_file(
-                "renamed.txt", original_source, renamed_identity,
-            ))),
-        ],
-    }).expect("publish renamed mapping");
+        [versioned_file(
+            "original.txt",
+            original_source.clone(),
+            old_identity.clone(),
+        )],
+    )
+    .expect("original backing");
+    backing
+        .apply_delta(NativeVersionedFileDelta {
+            base_generation: "g1".into(),
+            generation: "g2".into(),
+            changes: vec![
+                NativeVersionedFileChange::new(
+                    "original.txt",
+                    Some(versioned_file(
+                        "original.txt",
+                        replacement_source,
+                        newer_identity.clone(),
+                    )),
+                ),
+                NativeVersionedFileChange::new(
+                    "renamed.txt",
+                    Some(versioned_file(
+                        "renamed.txt",
+                        original_source,
+                        renamed_identity,
+                    )),
+                ),
+            ],
+        })
+        .expect("publish renamed mapping");
 
-    let renamed_hydration = backing.pin_hydration_for_version(Some(old_identity))
+    let renamed_hydration = backing
+        .pin_hydration_for_version(Some(old_identity))
         .expect("pin placeholder identity");
     let returned_metadata = match renamed_hydration.get_placeholder(
         PlaceholderRequest::new("original.txt"),
@@ -891,7 +895,8 @@ fn hydration_uses_original_content_after_rename_and_source_path_reuse() {
         b"AAAA"
     );
     // A fresh placeholder at the reused name must get the replacement.
-    let replacement_hydration = backing.pin_hydration_for_version(Some(newer_identity))
+    let replacement_hydration = backing
+        .pin_hydration_for_version(Some(newer_identity))
         .expect("pin replacement");
     assert_eq!(
         c1_read_path(replacement_hydration.as_ref(), "original.txt", 0, 4, New)
@@ -915,19 +920,86 @@ fn hydration_refuses_ambiguous_or_missing_content_identity() {
             versioned_file("alias-one.txt", alias_one, version(17)),
             versioned_file("alias-two.txt", alias_two, version(17)),
         ],
-    ).expect("conflicting content ID backing");
-    let ambiguous = backing.pin_hydration_for_version(Some(version(17)))
+    )
+    .expect("conflicting content ID backing");
+    let ambiguous = backing
+        .pin_hydration_for_version(Some(version(17)))
         .expect("pin ambiguous identity");
     assert_eq!(
         c1_read_path(ambiguous.as_ref(), "original.txt", 0, 4, New)
-            .expect_err("conflicting sources must fail").kind(),
+            .expect_err("conflicting sources must fail")
+            .kind(),
         BackingErrorKind::InvalidData
     );
-    let absent = backing.pin_hydration_for_version(Some(version(100)))
+    let absent = backing
+        .pin_hydration_for_version(Some(version(100)))
         .expect("pin missing identity");
     assert_eq!(
         c1_read_path(absent.as_ref(), "original.txt", 0, 4, New)
-            .expect_err("missing identity must not read reused path").kind(),
+            .expect_err("missing identity must not read reused path")
+            .kind(),
         BackingErrorKind::NotFound
     );
+}
+
+#[test]
+fn publication_rejects_stale_snapshot_even_if_generation_label_returns() {
+    let backing = NativeVersionedFileBacking::build("g1".into(), [directory("src")])
+        .expect("initial backing");
+    let captured = backing.current();
+    let stale = Arc::new(
+        captured
+            .apply_delta(NativeVersionedFileDelta {
+                base_generation: "g1".into(),
+                generation: "stale".into(),
+                changes: vec![],
+            })
+            .expect("prepare competing delta"),
+    );
+    for (base, generation) in [("g1", "g2"), ("g2", "g1")] {
+        backing
+            .apply_delta(NativeVersionedFileDelta {
+                base_generation: base.into(),
+                generation: generation.into(),
+                changes: vec![],
+            })
+            .expect("publish intervening delta");
+    }
+    let current = backing.current();
+    assert_eq!(captured.generation, current.generation);
+    assert!(!Arc::ptr_eq(&captured, &current));
+    assert!(backing.publish_delta(&captured, stale).is_err());
+    assert!(Arc::ptr_eq(&backing.current(), &current));
+}
+
+#[test]
+fn rename_fallback_does_not_consider_file_symlinks_as_content_sources() {
+    let mut files = C1Sources::new();
+    let old_source = files.add(b'A', 4);
+    let new_source = files.add(b'B', 4);
+    let identity = version(17);
+    let link = NativeFileEntry::new(
+        "link.txt",
+        PlaceholderInfo::symlink(
+            EntryMetadata::new(EntryKind::File, 0, 0, 0, 0, 0, 0).expect("metadata"),
+            identity.clone(),
+            "renamed.txt",
+        )
+        .expect("file symlink"),
+        None,
+    );
+    let backing = NativeVersionedFileBacking::build(
+        "g1".into(),
+        [
+            versioned_file("original.txt", new_source, version(33)),
+            versioned_file("renamed.txt", old_source.clone(), identity.clone()),
+            link,
+        ],
+    )
+    .expect("backing with ordinary file and symlink");
+    let snapshot = backing.current();
+    let resolved = resolve_hydration_entry(&snapshot, OsStr::new("original.txt"), Some(&identity))
+        .expect("unambiguous regular source")
+        .expect("renamed file");
+    assert_eq!(resolved.source_path.as_ref(), Some(&old_source));
 }

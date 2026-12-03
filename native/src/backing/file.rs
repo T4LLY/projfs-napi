@@ -393,12 +393,14 @@ impl BackingSource for NativeFileBacking {
         request: DirectoryEnumerationRequest,
         _completion: BackingCompletion<Vec<NamespaceEntry>>,
     ) -> BackingDispatch<Vec<NamespaceEntry>> {
-        let result = self.children_for_request(request.path()).and_then(|children| {
-            children
-                .iter()
-                .map(|index| self.namespace_entry(*index))
-                .collect()
-        });
+        let result = self
+            .children_for_request(request.path())
+            .and_then(|children| {
+                children
+                    .iter()
+                    .map(|index| self.namespace_entry(*index))
+                    .collect()
+            });
         BackingDispatch::Complete(result)
     }
 
@@ -442,11 +444,16 @@ impl ParsedEntry {
                 detail,
             }
         })?;
+        let source_path = source_validation::freeze_source_path(
+            &entry.path,
+            &entry.placeholder,
+            entry.source_path,
+        )?;
         Ok(Self {
             virtual_path: entry.path,
             components,
             placeholder: entry.placeholder,
-            source_path: entry.source_path,
+            source_path,
         })
     }
 
@@ -472,10 +479,14 @@ pub(super) fn parse_virtual_path(path: &OsStr, allow_root: bool) -> Result<Vec<O
     for component in Path::new(path).components() {
         match component {
             Component::Normal(name) => components.push(name.to_os_string()),
-            Component::CurDir => return Err("current-directory components are not allowed".to_string()),
+            Component::CurDir => {
+                return Err("current-directory components are not allowed".to_string())
+            }
             Component::ParentDir => return Err("parent traversal is not allowed".to_string()),
             Component::RootDir | Component::Prefix(_) => {
-                return Err("projected paths must be relative to the virtualization root".to_string())
+                return Err(
+                    "projected paths must be relative to the virtualization root".to_string(),
+                )
             }
         }
     }
@@ -533,7 +544,11 @@ impl fmt::Display for NativeFileBackingBuildError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidPath { path, detail } => {
-                write!(formatter, "invalid projected path {}: {detail}", path.display())
+                write!(
+                    formatter,
+                    "invalid projected path {}: {detail}",
+                    path.display()
+                )
             }
             Self::DuplicatePath { path } => {
                 write!(formatter, "duplicate projected path: {}", path.display())
@@ -547,7 +562,11 @@ impl fmt::Display for NativeFileBackingBuildError {
                 path.display()
             ),
             Self::MissingSource { path } => {
-                write!(formatter, "projected file is missing a local source: {}", path.display())
+                write!(
+                    formatter,
+                    "projected file is missing a local source: {}",
+                    path.display()
+                )
             }
             Self::UnexpectedSource { path, source_path } => write!(
                 formatter,

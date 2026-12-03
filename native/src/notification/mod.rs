@@ -8,8 +8,8 @@ pub(crate) use event::{
     NotificationResponse, SharedNotificationHandler,
 };
 pub(crate) use mapping::{
-    NotificationKind, NotificationMapping, NotificationMaskUpdate,
-    NotificationSelection, NotificationSet,
+    NotificationKind, NotificationMapping, NotificationMaskUpdate, NotificationSelection,
+    NotificationSet,
 };
 
 use mapping::prepare_mappings;

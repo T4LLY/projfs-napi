@@ -279,6 +279,7 @@ test("versioned delta and cached-item updates share metadata-kind validation", a
     } catch (error) {
       deltaError = error;
     }
+    assert.equal(backing.generation, "one", "invalid metadata must not publish a new generation");
   } finally {
     await provider?.close();
     await current.cleanup();
@@ -315,7 +316,8 @@ test("versioned delta and cached-item updates share metadata-kind validation", a
   }
 
   const accepted = [];
-  if (deltaError?.cause?.code !== "invalidArgument") {
+  // Public argument conversion fails before the native call, so the error is not wrapped.
+  if (deltaError?.code !== "invalidArgument") {
     accepted.push(`VersionedFileBackingStore.applyDelta returned ${deltaError?.code ?? "success"}`);
   }
   if (updateError?.code !== "invalidArgument") {

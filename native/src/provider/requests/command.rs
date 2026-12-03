@@ -49,6 +49,7 @@ pub(super) struct CommandRecord {
     state: CommandState,
     cancellation: CancellationToken,
     backing_retirement: Option<BackingRetirement>,
+    backing_stage: usize,
 }
 
 impl CommandRecord {
@@ -57,6 +58,7 @@ impl CommandRecord {
             state: CommandState::Invoked,
             cancellation: CancellationToken::default(),
             backing_retirement: None,
+            backing_stage: 0,
         }
     }
 
@@ -100,8 +102,24 @@ impl CommandRecord {
         Ok(self.cancellation.clone())
     }
 
-    pub(super) fn can_replace_backing_retirement(&self, shutting_down: bool) -> bool {
+    fn can_dispatch_backing(&self, shutting_down: bool) -> bool {
         !shutting_down && !self.cancellation.is_cancelled() && !self.is_native_in_flight()
+    }
+
+    pub(super) fn can_replace_backing_retirement(&self, shutting_down: bool, stage: usize) -> bool {
+        self.can_dispatch_backing(shutting_down) && self.backing_stage == stage
+    }
+
+    pub(super) fn begin_backing_stage(&mut self, shutting_down: bool, stage: usize) -> bool {
+        if !self.can_dispatch_backing(shutting_down) || stage <= self.backing_stage {
+            return false;
+        }
+        self.backing_stage = stage;
+        // The continuation can advance only after its preceding operation
+        // completed. Its adapter-side work is already gone, so discard the
+        // stale cleanup handle without invoking it.
+        self.backing_retirement.take();
+        true
     }
 
     pub(super) fn replace_backing_retirement(

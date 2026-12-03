@@ -1,8 +1,8 @@
 use std::{ffi::OsStr, path::Path};
 
 use crate::windows::{
-    CachedItemMutationResult, FileState, ProjectedFsError, UpdateFailureCauses, UpdateFlags,
-    VirtualizationContextRef, get_on_disk_file_state,
+    get_on_disk_file_state, CachedItemMutationResult, FileState, ProjectedFsError,
+    UpdateFailureCauses, UpdateFlags, VirtualizationContextRef,
 };
 
 use super::PlaceholderInfo;
@@ -230,10 +230,7 @@ mod tests {
             .with_dirty_data(true)
             .with_tombstone(true)
             .with_read_only(true);
-        assert_eq!(
-            policy.to_native(),
-            UpdateFlags::new(true, true, true, true)
-        );
+        assert_eq!(policy.to_native(), UpdateFlags::new(true, true, true, true));
     }
 
     #[test]

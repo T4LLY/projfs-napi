@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    ffi::{OsStr, c_void},
+    ffi::{c_void, OsStr},
     path::Path,
     ptr::{null, null_mut},
     sync::Arc,
@@ -18,7 +18,7 @@ use super::{
     callbacks::{callback_table, CallbackInstance, CommandCallbacks, RequiredCallbacks},
     context::VirtualizationContextRef,
     notification::{NativeNotificationOptions, NotificationMappingStorage},
-    observer::{NativeProviderEvent, SharedNativeProviderObserver, observe},
+    observer::{observe, NativeProviderEvent, SharedNativeProviderObserver},
     types::{FileState, PlaceholderVersion, VirtualizationInstanceId},
     wide::WideInput,
 };
@@ -49,7 +49,6 @@ impl StartVirtualizingOptions {
             && self.concurrent_thread_count == 0
     }
 }
-
 
 pub(crate) struct VirtualizationContext {
     raw: PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT,
@@ -142,8 +141,7 @@ pub(crate) fn start_virtualizing(
     let instance_context = (&*callback_instance as *const CallbackInstance).cast::<c_void>();
     let raw_callbacks = callback_table(&callback_instance);
 
-    let mut notification_mapping_storage =
-        NotificationMappingStorage::new(&notification_mappings)?;
+    let mut notification_mapping_storage = NotificationMappingStorage::new(&notification_mappings)?;
     let notification_mapping_count = notification_mapping_storage.count()?;
     let notification_callback_registered = callback_instance.has_notifications();
     if notification_mappings.is_empty() {
@@ -232,13 +230,14 @@ pub(crate) fn mark_directory_as_placeholder(
         PrjMarkDirectoryAsPlaceholder(
             root.as_ptr(),
             target.as_ref().map_or(null(), WideInput::as_ptr),
-            raw_version.as_ref().map_or(null(), |value| value as *const _),
+            raw_version
+                .as_ref()
+                .map_or(null(), |value| value as *const _),
             &raw_instance_id,
         )
     };
     ProjectedFsError::from_hresult("PrjMarkDirectoryAsPlaceholder", hresult)
 }
-
 
 pub(crate) fn get_on_disk_file_state(path: &Path) -> Result<FileState> {
     let path = WideInput::from_path(path, "path")?;
@@ -251,11 +250,13 @@ pub(crate) fn get_on_disk_file_state(path: &Path) -> Result<FileState> {
 pub(crate) fn compare_file_names(left: &OsStr, right: &OsStr) -> Result<Ordering> {
     let left = WideInput::from_os_str(left, "left")?;
     let right = WideInput::from_os_str(right, "right")?;
-    Ok(match unsafe { PrjFileNameCompare(left.as_ptr(), right.as_ptr()) } {
-        value if value < 0 => Ordering::Less,
-        0 => Ordering::Equal,
-        _ => Ordering::Greater,
-    })
+    Ok(
+        match unsafe { PrjFileNameCompare(left.as_ptr(), right.as_ptr()) } {
+            value if value < 0 => Ordering::Less,
+            0 => Ordering::Equal,
+            _ => Ordering::Greater,
+        },
+    )
 }
 
 pub(crate) fn file_name_matches(file_name: &OsStr, pattern: &OsStr) -> Result<bool> {

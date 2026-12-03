@@ -254,10 +254,9 @@ impl NativePlaceholderInfo {
                     &stream.allocation_size,
                     "alternateDataStreams.allocationSize",
                 )?;
-                PlaceholderAlternateDataStream::new(stream.name, size, allocation_size)
-                    .map_err(|error| {
-                        invalid_data(format!("invalid alternate data stream: {error:?}"))
-                    })
+                PlaceholderAlternateDataStream::new(stream.name, size, allocation_size).map_err(
+                    |error| invalid_data(format!("invalid alternate data stream: {error:?}")),
+                )
             })
             .collect::<Result<Vec<_>, BackingError>>()?;
         let auxiliary_data = PlaceholderAuxiliaryData::new(
@@ -323,7 +322,9 @@ fn exact_version_id(buffer: Buffer, field: &str) -> Result<[u8; 128], BackingErr
 fn bigint_u64(value: &BigInt, field: &str) -> Result<u64, BackingError> {
     let (negative, value, lossless) = value.get_u64();
     if negative || !lossless {
-        return Err(invalid_data(format!("{field} must be an unsigned 64-bit integer")));
+        return Err(invalid_data(format!(
+            "{field} must be an unsigned 64-bit integer"
+        )));
     }
     Ok(value)
 }
@@ -331,7 +332,9 @@ fn bigint_u64(value: &BigInt, field: &str) -> Result<u64, BackingError> {
 fn bigint_i64(value: &BigInt, field: &str) -> Result<i64, BackingError> {
     let (value, lossless) = value.get_i64();
     if !lossless {
-        return Err(invalid_data(format!("{field} must be a signed 64-bit integer")));
+        return Err(invalid_data(format!(
+            "{field} must be a signed 64-bit integer"
+        )));
     }
     Ok(value)
 }

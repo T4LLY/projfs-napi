@@ -1,13 +1,10 @@
 use std::{ffi::OsString, sync::Arc};
 
 use crate::{
-    backing::{
-        BackingCompletion, BackingDispatch, BackingSource,
-        DirectoryEnumerationRequest,
-    },
+    backing::{BackingCompletion, BackingDispatch, BackingSource, DirectoryEnumerationRequest},
     diagnostics::{
-        DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
-        record as record_diagnostic,
+        record as record_diagnostic, DiagnosticEvent, DiagnosticOperation, DiagnosticStage,
+        SharedDiagnosticSink,
     },
     namespace::{DirectoryEnumerations, EnumerationFillOutcome, NamespaceEntry},
     windows::{
@@ -40,11 +37,7 @@ impl EnumerationRuntime {
         }
     }
 
-    fn record_callback(
-        &self,
-        data: CallbackData<'_>,
-        operation: DiagnosticOperation,
-    ) {
+    fn record_callback(&self, data: CallbackData<'_>, operation: DiagnosticOperation) {
         record_diagnostic(
             &self.diagnostics,
             DiagnosticEvent::new(DiagnosticStage::ProviderRuntimeEntered, operation)
@@ -54,14 +47,17 @@ impl EnumerationRuntime {
     }
 
     fn register(&self, data: CallbackData<'_>) -> Result<AsyncCommand, HResult> {
-        self.commands.register_async(data).map_err(|error| match error {
-            AsyncRegistrationError::ShuttingDown | AsyncRegistrationError::Cancelled => {
-                HResult::from_win32(ERROR_OPERATION_ABORTED)
-            }
-            AsyncRegistrationError::UnknownCommand | AsyncRegistrationError::AlreadyRegistered => {
-                HResult::from_win32(ERROR_INVALID_PARAMETER)
-            }
-        })
+        self.commands
+            .register_async(data)
+            .map_err(|error| match error {
+                AsyncRegistrationError::ShuttingDown | AsyncRegistrationError::Cancelled => {
+                    HResult::from_win32(ERROR_OPERATION_ABORTED)
+                }
+                AsyncRegistrationError::UnknownCommand
+                | AsyncRegistrationError::AlreadyRegistered => {
+                    HResult::from_win32(ERROR_INVALID_PARAMETER)
+                }
+            })
     }
 
     fn callback_path(data: CallbackData<'_>) -> Result<OsString, HResult> {
@@ -69,11 +65,7 @@ impl EnumerationRuntime {
             .ok_or_else(|| HResult::from_win32(ERROR_INVALID_PARAMETER))
     }
 
-    pub(super) fn start(
-        &self,
-        data: CallbackData<'_>,
-        enumeration_id: GuidValue,
-    ) -> HResult {
+    pub(super) fn start(&self, data: CallbackData<'_>, enumeration_id: GuidValue) -> HResult {
         self.record_callback(data, DiagnosticOperation::StartDirectoryEnumeration);
         self.enumerations
             .start(enumeration_id)
@@ -81,11 +73,7 @@ impl EnumerationRuntime {
             .unwrap_or_else(|_| HResult::from_win32(ERROR_INVALID_PARAMETER))
     }
 
-    pub(super) fn end(
-        &self,
-        data: CallbackData<'_>,
-        enumeration_id: GuidValue,
-    ) -> HResult {
+    pub(super) fn end(&self, data: CallbackData<'_>, enumeration_id: GuidValue) -> HResult {
         self.record_callback(data, DiagnosticOperation::EndDirectoryEnumeration);
         self.enumerations
             .end(enumeration_id)
@@ -192,10 +180,10 @@ impl EnumerationRuntime {
             });
         });
 
-        match self.backing.enumerate_directory(
-            DirectoryEnumerationRequest::new(path.clone()),
-            completion,
-        ) {
+        match self
+            .backing
+            .enumerate_directory(DirectoryEnumerationRequest::new(path.clone()), completion)
+        {
             BackingDispatch::Complete(Ok(entries)) => {
                 let item_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
                 let diagnostic_search = search_expression.clone();

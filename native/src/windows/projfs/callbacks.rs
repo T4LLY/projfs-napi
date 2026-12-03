@@ -1,9 +1,9 @@
 use std::{
     marker::PhantomData,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering as AtomicOrdering},
+        Arc,
     },
 };
 
@@ -16,12 +16,12 @@ use windows_sys::{
 };
 
 use super::{
-    super::error::{E_FAIL, ERROR_INVALID_PARAMETER, ERROR_OPERATION_ABORTED, HResult},
+    super::error::{HResult, ERROR_INVALID_PARAMETER, ERROR_OPERATION_ABORTED, E_FAIL},
     callback_data::{CallbackData, SearchExpression},
     context::DirectoryEntryBufferHandle,
     notification::{NativeNotification, NativeNotificationCallbacks, NativeNotificationKind},
     observer::{
-        NativeCallbackOperation, NativeProviderEvent, SharedNativeProviderObserver, observe,
+        observe, NativeCallbackOperation, NativeProviderEvent, SharedNativeProviderObserver,
     },
     types::GuidValue,
     wide::wide_ptr_to_os_string,
@@ -62,7 +62,6 @@ pub(crate) trait CommandCallbacks: Send + Sync + 'static {
 
     fn cancel_command(&self, command_id: i32);
 }
-
 
 pub(super) struct CallbackInstance {
     callbacks: Arc<dyn RequiredCallbacks>,
@@ -122,28 +121,36 @@ unsafe extern "system" fn start_directory_enumeration_callback(
     data: *const PRJ_CALLBACK_DATA,
     enumeration_id: *const GUID,
 ) -> i32 {
-    invoke_required_callback(data, NativeCallbackOperation::StartDirectoryEnumeration, |instance, data| {
-        let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
-            return invalid_parameter();
-        };
-        instance
-            .callbacks
-            .start_directory_enumeration(data, GuidValue::from_guid(*enumeration_id))
-    })
+    invoke_required_callback(
+        data,
+        NativeCallbackOperation::StartDirectoryEnumeration,
+        |instance, data| {
+            let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
+                return invalid_parameter();
+            };
+            instance
+                .callbacks
+                .start_directory_enumeration(data, GuidValue::from_guid(*enumeration_id))
+        },
+    )
 }
 
 unsafe extern "system" fn end_directory_enumeration_callback(
     data: *const PRJ_CALLBACK_DATA,
     enumeration_id: *const GUID,
 ) -> i32 {
-    invoke_required_callback(data, NativeCallbackOperation::EndDirectoryEnumeration, |instance, data| {
-        let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
-            return invalid_parameter();
-        };
-        instance
-            .callbacks
-            .end_directory_enumeration(data, GuidValue::from_guid(*enumeration_id))
-    })
+    invoke_required_callback(
+        data,
+        NativeCallbackOperation::EndDirectoryEnumeration,
+        |instance, data| {
+            let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
+                return invalid_parameter();
+            };
+            instance
+                .callbacks
+                .end_directory_enumeration(data, GuidValue::from_guid(*enumeration_id))
+        },
+    )
 }
 
 unsafe extern "system" fn get_directory_enumeration_callback(
@@ -152,34 +159,40 @@ unsafe extern "system" fn get_directory_enumeration_callback(
     search_expression: PCWSTR,
     buffer: PRJ_DIR_ENTRY_BUFFER_HANDLE,
 ) -> i32 {
-    invoke_required_callback(data, NativeCallbackOperation::GetDirectoryEnumeration, |instance, data| {
-        let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
-            return invalid_parameter();
-        };
-        if buffer.is_null() {
-            return invalid_parameter();
-        }
-        let search_expression = if search_expression.is_null() {
-            None
-        } else {
-            Some(SearchExpression {
-                raw: search_expression,
-                marker: PhantomData,
-            })
-        };
-        instance.callbacks.get_directory_enumeration(
-            data,
-            GuidValue::from_guid(*enumeration_id),
-            search_expression,
-            DirectoryEntryBufferHandle { raw: buffer },
-        )
-    })
+    invoke_required_callback(
+        data,
+        NativeCallbackOperation::GetDirectoryEnumeration,
+        |instance, data| {
+            let Some(enumeration_id) = (unsafe { enumeration_id.as_ref() }) else {
+                return invalid_parameter();
+            };
+            if buffer.is_null() {
+                return invalid_parameter();
+            }
+            let search_expression = if search_expression.is_null() {
+                None
+            } else {
+                Some(SearchExpression {
+                    raw: search_expression,
+                    marker: PhantomData,
+                })
+            };
+            instance.callbacks.get_directory_enumeration(
+                data,
+                GuidValue::from_guid(*enumeration_id),
+                search_expression,
+                DirectoryEntryBufferHandle { raw: buffer },
+            )
+        },
+    )
 }
 
 unsafe extern "system" fn get_placeholder_info_callback(data: *const PRJ_CALLBACK_DATA) -> i32 {
-    invoke_required_callback(data, NativeCallbackOperation::GetPlaceholderInfo, |instance, data| {
-        instance.callbacks.get_placeholder_info(data)
-    })
+    invoke_required_callback(
+        data,
+        NativeCallbackOperation::GetPlaceholderInfo,
+        |instance, data| instance.callbacks.get_placeholder_info(data),
+    )
 }
 
 unsafe extern "system" fn get_file_data_callback(
@@ -187,15 +200,19 @@ unsafe extern "system" fn get_file_data_callback(
     byte_offset: u64,
     length: u32,
 ) -> i32 {
-    invoke_required_callback(data, NativeCallbackOperation::GetFileData, |instance, data| {
-        instance.callbacks.get_file_data(data, byte_offset, length)
-    })
+    invoke_required_callback(
+        data,
+        NativeCallbackOperation::GetFileData,
+        |instance, data| instance.callbacks.get_file_data(data, byte_offset, length),
+    )
 }
 
 unsafe extern "system" fn query_file_name_callback(data: *const PRJ_CALLBACK_DATA) -> i32 {
-    invoke_required_callback(data, NativeCallbackOperation::QueryFileName, |instance, data| {
-        instance.callbacks.query_file_name(data)
-    })
+    invoke_required_callback(
+        data,
+        NativeCallbackOperation::QueryFileName,
+        |instance, data| instance.callbacks.query_file_name(data),
+    )
 }
 
 unsafe extern "system" fn notification_callback(
@@ -205,46 +222,51 @@ unsafe extern "system" fn notification_callback(
     destination_file_name: PCWSTR,
     operation_parameters: *mut PRJ_NOTIFICATION_PARAMETERS,
 ) -> i32 {
-    invoke_notification_callback(data, NativeCallbackOperation::Notification, |instance, data| {
-        let Some(callbacks) = instance.notifications.as_ref() else {
-            return invalid_parameter();
-        };
-        let Some(kind) = NativeNotificationKind::from_raw(notification) else {
-            return invalid_parameter();
-        };
-        let deleted_was_modified = if kind == NativeNotificationKind::FileHandleClosedFileDeleted {
-            let Some(parameters) = (unsafe { operation_parameters.as_ref() }) else {
+    invoke_notification_callback(
+        data,
+        NativeCallbackOperation::Notification,
+        |instance, data| {
+            let Some(callbacks) = instance.notifications.as_ref() else {
                 return invalid_parameter();
             };
-            Some(unsafe { parameters.FileDeletedOnHandleClose.IsFileModified })
-        } else {
-            None
-        };
-        let notification = NativeNotification {
-            kind,
-            is_directory,
-            destination_path: wide_ptr_to_os_string(destination_file_name),
-            deleted_was_modified,
-        };
-        let response = callbacks.notification(data, notification);
-        if let Some(mask) = response.mask_update {
-            let Some(parameters) = (unsafe { operation_parameters.as_mut() }) else {
+            let Some(kind) = NativeNotificationKind::from_raw(notification) else {
                 return invalid_parameter();
             };
-            match kind {
-                NativeNotificationKind::FileOpened
-                | NativeNotificationKind::NewFileCreated
-                | NativeNotificationKind::FileOverwritten => {
-                    parameters.PostCreate.NotificationMask = mask.raw();
+            let deleted_was_modified =
+                if kind == NativeNotificationKind::FileHandleClosedFileDeleted {
+                    let Some(parameters) = (unsafe { operation_parameters.as_ref() }) else {
+                        return invalid_parameter();
+                    };
+                    Some(unsafe { parameters.FileDeletedOnHandleClose.IsFileModified })
+                } else {
+                    None
+                };
+            let notification = NativeNotification {
+                kind,
+                is_directory,
+                destination_path: wide_ptr_to_os_string(destination_file_name),
+                deleted_was_modified,
+            };
+            let response = callbacks.notification(data, notification);
+            if let Some(mask) = response.mask_update {
+                let Some(parameters) = (unsafe { operation_parameters.as_mut() }) else {
+                    return invalid_parameter();
+                };
+                match kind {
+                    NativeNotificationKind::FileOpened
+                    | NativeNotificationKind::NewFileCreated
+                    | NativeNotificationKind::FileOverwritten => {
+                        parameters.PostCreate.NotificationMask = mask.raw();
+                    }
+                    NativeNotificationKind::FileRenamed => {
+                        parameters.FileRenamed.NotificationMask = mask.raw();
+                    }
+                    _ => return invalid_parameter(),
                 }
-                NativeNotificationKind::FileRenamed => {
-                    parameters.FileRenamed.NotificationMask = mask.raw();
-                }
-                _ => return invalid_parameter(),
             }
-        }
-        response.result
-    })
+            response.result
+        },
+    )
 }
 
 unsafe fn invoke_notification_callback(
@@ -317,7 +339,10 @@ unsafe fn invoke_tracked_callback(
 
         let result = catch_unwind(AssertUnwindSafe(|| invoke(instance, callback_data)))
             .unwrap_or(HResult::new(E_FAIL));
-        let returned = instance.commands.callback_finished(command_id, result).value();
+        let returned = instance
+            .commands
+            .callback_finished(command_id, result)
+            .value();
         observe(
             &instance.observer,
             NativeProviderEvent::CallbackReturned {

@@ -1,8 +1,8 @@
 use std::{
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{
-        Arc, Mutex,
         mpsc::{self, SyncSender, TrySendError},
+        Arc, Mutex,
     },
     thread,
 };
@@ -155,9 +155,8 @@ fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<ExecutorJob>>>) {
 mod tests {
     use std::{
         sync::{
-            Arc, Barrier,
             atomic::{AtomicUsize, Ordering},
-            mpsc,
+            mpsc, Arc, Barrier,
         },
         time::Duration,
     };
@@ -220,8 +219,7 @@ mod tests {
 
     #[test]
     fn bounded_executor_rejects_full_queue_without_blocking() {
-        let executor =
-            BlockingExecutor::new_bounded(1, 1, "projfs-test-worker").expect("executor");
+        let executor = BlockingExecutor::new_bounded(1, 1, "projfs-test-worker").expect("executor");
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let (queued_tx, queued_rx) = mpsc::channel();
@@ -240,10 +238,7 @@ mod tests {
             .submit(move || queued_tx.send(()).expect("announce queued job"))
             .expect("submit queued job");
 
-        assert_eq!(
-            executor.submit(|| {}),
-            Err(ExecutorSubmitError::QueueFull)
-        );
+        assert_eq!(executor.submit(|| {}), Err(ExecutorSubmitError::QueueFull));
 
         release_tx.send(()).expect("release active job");
         queued_rx
@@ -253,9 +248,8 @@ mod tests {
 
     #[test]
     fn bounded_executor_waiting_submit_uses_capacity_after_worker_progress() {
-        let executor = Arc::new(
-            BlockingExecutor::new_bounded(1, 1, "projfs-test-worker").expect("executor"),
-        );
+        let executor =
+            Arc::new(BlockingExecutor::new_bounded(1, 1, "projfs-test-worker").expect("executor"));
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         executor
@@ -281,7 +275,9 @@ mod tests {
             submitted_tx.send(result).expect("announce waiting submit");
         });
 
-        assert!(submitted_rx.recv_timeout(Duration::from_millis(20)).is_err());
+        assert!(submitted_rx
+            .recv_timeout(Duration::from_millis(20))
+            .is_err());
         release_tx.send(()).expect("release active job");
         queued_rx
             .recv_timeout(Duration::from_secs(1))

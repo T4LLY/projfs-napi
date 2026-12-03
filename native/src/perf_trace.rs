@@ -139,10 +139,13 @@ fn release_environment() {
 #[test]
 fn disabled_span_does_not_evaluate_fields() {
     let evaluated = false;
-    let _span = perf_span!("disabled-test", field = {
-        evaluated = true;
-        1
-    })
+    let _span = perf_span!(
+        "disabled-test",
+        field = {
+            evaluated = true;
+            1
+        }
+    )
     .entered();
     let _child = perf_span!(
         parent: {

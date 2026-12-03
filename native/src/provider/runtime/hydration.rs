@@ -25,10 +25,7 @@ pub(super) struct HydrationRuntime {
 }
 
 impl HydrationRuntime {
-    pub(super) fn new(
-        backing: Arc<dyn BackingSource>,
-        commands: Arc<CommandCoordinator>,
-    ) -> Self {
+    pub(super) fn new(backing: Arc<dyn BackingSource>, commands: Arc<CommandCoordinator>) -> Self {
         Self { backing, commands }
     }
 
@@ -111,8 +108,7 @@ impl HydrationRuntime {
             Ok(None) => return Err(HResult::from_win32(ERROR_FILE_NOT_FOUND)),
             Err(error) => return Err(backing_error(error)),
         };
-        if placeholder.metadata().kind() != EntryKind::File
-            || placeholder.extended_info().is_some()
+        if placeholder.metadata().kind() != EntryKind::File || placeholder.extended_info().is_some()
         {
             return Err(HResult::from_win32(ERROR_INVALID_PARAMETER));
         }
@@ -165,6 +161,14 @@ impl HydrationOperation {
             let Some(chunk) = self.next_chunk() else {
                 return HResult::new(S_OK);
             };
+            let stage = self.next_chunk_index;
+            if !self
+                .runtime
+                .commands
+                .begin_backing_stage(self.request_id, stage)
+            {
+                return HResult::from_win32(ERROR_OPERATION_ABORTED);
+            }
             let request = self.next_file_read_request(chunk);
             let continuation = self.clone();
             let completion = BackingCompletion::new(move |result| {
@@ -176,19 +180,18 @@ impl HydrationOperation {
                         Ok(data) => data,
                         Err(error) => return error,
                     };
-                    if let Err(error) = write_file_data(
-                        self.context,
-                        self.data_stream_id,
-                        chunk,
-                        &data,
-                    ) {
+                    if let Err(error) =
+                        write_file_data(self.context, self.data_stream_id, chunk, &data)
+                    {
                         return error;
                     }
                 }
                 BackingDispatch::Pending(retirement) => {
-                    self.runtime
-                        .commands
-                        .replace_backing_retirement(self.request_id, retirement);
+                    self.runtime.commands.replace_backing_retirement_for_stage(
+                        self.request_id,
+                        stage,
+                        retirement,
+                    );
                     return HResult::from_win32(ERROR_IO_PENDING);
                 }
             }
@@ -205,9 +208,20 @@ impl HydrationOperation {
                 return;
             }
             let Some(chunk) = self.next_chunk() else {
-                let _ = self.runtime.commands.complete(self.request_id, HResult::new(S_OK));
+                let _ = self
+                    .runtime
+                    .commands
+                    .complete(self.request_id, HResult::new(S_OK));
                 return;
             };
+            let stage = self.next_chunk_index;
+            if !self
+                .runtime
+                .commands
+                .begin_backing_stage(self.request_id, stage)
+            {
+                return;
+            }
             let request = self.next_file_read_request(chunk);
             let continuation = self.clone();
             let completion = BackingCompletion::new(move |result| {
@@ -227,9 +241,11 @@ impl HydrationOperation {
                     }
                 }
                 BackingDispatch::Pending(retirement) => {
-                    self.runtime
-                        .commands
-                        .replace_backing_retirement(self.request_id, retirement);
+                    self.runtime.commands.replace_backing_retirement_for_stage(
+                        self.request_id,
+                        stage,
+                        retirement,
+                    );
                     return;
                 }
             }
@@ -269,8 +285,7 @@ impl HydrationOperation {
             .commands
             .with_pending_native(self.request_id, |context| {
                 write_file_data(context, self.data_stream_id, chunk, data)
-            })
-        {
+            }) {
             None => false,
             Some((Ok(()), remains_pending)) => remains_pending,
             Some((Err(error), remains_pending)) => {
@@ -317,7 +332,9 @@ fn hydration_error_hresult(error: HydrationError) -> HResult {
         | HydrationError::RequestedRangePastEnd { .. }
         | HydrationError::ZeroChunkLimit
         | HydrationError::ChunkLimitBelowAlignment { .. }
-        | HydrationError::BufferLengthMismatch { .. } => HResult::from_win32(ERROR_INVALID_PARAMETER),
+        | HydrationError::BufferLengthMismatch { .. } => {
+            HResult::from_win32(ERROR_INVALID_PARAMETER)
+        }
     }
 }
 
@@ -409,12 +426,10 @@ mod tests {
             .register_async(CallbackData::for_test(70))
             .expect("register hydration command");
         let runtime = Arc::new(HydrationRuntime::new(Arc::new(ChunkedBacking), commands));
-        let metadata = EntryMetadata::new(EntryKind::File, 8192, 0, 0, 0, 0, 0)
-            .expect("file metadata");
-        let placeholder = PlaceholderInfo::new(
-            metadata,
-            PlaceholderVersion::new([0; 128], [0; 128]),
-        );
+        let metadata =
+            EntryMetadata::new(EntryKind::File, 8192, 0, 0, 0, 0, 0).expect("file metadata");
+        let placeholder =
+            PlaceholderInfo::new(metadata, PlaceholderVersion::new([0; 128], [0; 128]));
         let mut operation = runtime
             .prepare_operation(
                 command.request_id(),

@@ -1,9 +1,9 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use ::napi::{Env, bindgen_prelude::Object};
+use ::napi::{bindgen_prelude::Object, Env};
 use napi_derive::napi;
 
-use crate::namespace::{StateError, inspect_on_disk};
+use crate::namespace::{inspect_on_disk, StateError};
 
 use super::{executor::submit_native_operation, types::NativeOnDiskState};
 
@@ -26,8 +26,8 @@ pub fn get_on_disk_file_state<'env>(
 pub(crate) fn state_error(error: StateError) -> ::napi::Error {
     match error {
         StateError::Native(error) => ::napi::Error::from_reason(error.to_string()),
-        StateError::ExtendedInfoCannotBeUpdated => {
-            ::napi::Error::from_reason("extended placeholder information cannot be updated in place")
-        }
+        StateError::ExtendedInfoCannotBeUpdated => ::napi::Error::from_reason(
+            "extended placeholder information cannot be updated in place",
+        ),
     }
 }

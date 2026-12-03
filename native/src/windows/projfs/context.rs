@@ -1,26 +1,25 @@
 use std::{
-    ffi::{OsStr, c_void},
+    ffi::{c_void, OsStr},
     ptr::{null, null_mut},
 };
 
 use windows_sys::Win32::Storage::ProjectedFileSystem::{
     PrjAllocateAlignedBuffer, PrjCompleteCommand, PrjDeleteFile, PrjFillDirEntryBuffer,
     PrjFillDirEntryBuffer2, PrjFreeAlignedBuffer, PrjGetVirtualizationInstanceInfo,
-    PrjUpdateFileIfNeeded, PrjWriteFileData, PrjWritePlaceholderInfo,
-    PrjWritePlaceholderInfo2, PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS,
-    PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0, PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_0,
-    PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_1, PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION,
-    PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION, PRJ_DIR_ENTRY_BUFFER_HANDLE, PRJ_EXTENDED_INFO,
-    PRJ_EXTENDED_INFO_0, PRJ_EXTENDED_INFO_0_0, PRJ_EXT_INFO_TYPE_SYMLINK,
-    PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_UPDATE_FAILURE_CAUSE_NONE,
-    PRJ_UPDATE_FAILURE_CAUSES, PRJ_VIRTUALIZATION_INSTANCE_INFO,
+    PrjUpdateFileIfNeeded, PrjWriteFileData, PrjWritePlaceholderInfo, PrjWritePlaceholderInfo2,
+    PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS, PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0,
+    PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_0, PRJ_COMPLETE_COMMAND_EXTENDED_PARAMETERS_0_1,
+    PRJ_COMPLETE_COMMAND_TYPE_ENUMERATION, PRJ_COMPLETE_COMMAND_TYPE_NOTIFICATION,
+    PRJ_DIR_ENTRY_BUFFER_HANDLE, PRJ_EXTENDED_INFO, PRJ_EXTENDED_INFO_0, PRJ_EXTENDED_INFO_0_0,
+    PRJ_EXT_INFO_TYPE_SYMLINK, PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT, PRJ_UPDATE_FAILURE_CAUSES,
+    PRJ_UPDATE_FAILURE_CAUSE_NONE, PRJ_VIRTUALIZATION_INSTANCE_INFO,
 };
 
 use super::{
     super::{
         error::{
-            ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION, ERROR_INSUFFICIENT_BUFFER,
-            HResult, ProjectedFsError, Result,
+            HResult, ProjectedFsError, Result, ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION,
+            ERROR_INSUFFICIENT_BUFFER,
         },
         placeholder::{PlaceholderAuxiliaryData, PlaceholderInfoBuffer},
     },
@@ -177,11 +176,7 @@ impl VirtualizationContextRef {
                 &mut failure_reason,
             )
         };
-        classify_cached_item_mutation(
-            "PrjUpdateFileIfNeeded",
-            hresult,
-            failure_reason,
-        )
+        classify_cached_item_mutation("PrjUpdateFileIfNeeded", hresult, failure_reason)
     }
 
     pub(crate) fn delete_file(
@@ -271,7 +266,6 @@ impl VirtualizationContextRef {
     }
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DirectoryEntryFill {
     Added,
@@ -303,12 +297,7 @@ impl DirectoryEntryBufferHandle {
             let extended_info = build_symlink_extended_info(&target);
             (
                 unsafe {
-                    PrjFillDirEntryBuffer2(
-                        self.raw,
-                        file_name.as_ptr(),
-                        &raw_info,
-                        &extended_info,
-                    )
+                    PrjFillDirEntryBuffer2(self.raw, file_name.as_ptr(), &raw_info, &extended_info)
                 },
                 "PrjFillDirEntryBuffer2",
             )
@@ -337,7 +326,6 @@ pub(super) fn build_symlink_extended_info(target: &WideInput) -> PRJ_EXTENDED_IN
         },
     }
 }
-
 
 pub(super) fn classify_cached_item_mutation(
     operation: &'static str,

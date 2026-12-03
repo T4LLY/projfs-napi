@@ -6,7 +6,9 @@ mod file;
 mod versioned;
 
 pub(crate) use file::{NativeFileBacking, NativeFileEntry};
-pub(crate) use versioned::{NativeVersionedFileBacking, NativeVersionedFileChange, NativeVersionedFileDelta};
+pub(crate) use versioned::{
+    NativeVersionedFileBacking, NativeVersionedFileChange, NativeVersionedFileDelta,
+};
 
 pub(crate) type BackingResult<T> = Result<T, BackingError>;
 
@@ -143,9 +145,7 @@ pub(crate) struct BackingCompletion<T> {
 }
 
 impl<T> BackingCompletion<T> {
-    pub(crate) fn new(
-        complete: impl FnOnce(BackingResult<T>) + Send + 'static,
-    ) -> Self {
+    pub(crate) fn new(complete: impl FnOnce(BackingResult<T>) + Send + 'static) -> Self {
         Self {
             complete: Some(Box::new(complete)),
         }
@@ -341,10 +341,7 @@ mod tests {
             _request: FileReadRequest,
             completion: BackingCompletion<FileData>,
         ) -> BackingDispatch<FileData> {
-            *self
-                .read_completion
-                .lock()
-                .expect("pending backing mutex") = Some(completion);
+            *self.read_completion.lock().expect("pending backing mutex") = Some(completion);
             BackingDispatch::pending()
         }
     }

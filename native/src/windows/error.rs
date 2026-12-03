@@ -89,7 +89,10 @@ impl fmt::Display for ProjectedFsError {
                 write!(formatter, "{field} contains an interior NUL character")
             }
             Self::InvalidNativeState { operation, detail } => {
-                write!(formatter, "{operation} returned invalid native state: {detail}")
+                write!(
+                    formatter,
+                    "{operation} returned invalid native state: {detail}"
+                )
             }
             Self::AllocationFailed { operation, size } => {
                 write!(formatter, "{operation} could not allocate {size} bytes")

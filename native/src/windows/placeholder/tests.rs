@@ -3,16 +3,16 @@ use std::mem::size_of;
 use windows_sys::Win32::Storage::ProjectedFileSystem::PRJ_PLACEHOLDER_INFO;
 
 use super::*;
-use crate::windows::{FileBasicInfo, PlaceholderVersion};
 use super::{
     buffer::VARIABLE_DATA_OFFSET,
-    extended_attributes::{FILE_NEED_EA, encode_extended_attributes},
+    extended_attributes::{encode_extended_attributes, FILE_NEED_EA},
     security::{
-        SECURITY_DESCRIPTOR_RELATIVE_SIZE, SECURITY_DESCRIPTOR_REVISION, SE_SELF_RELATIVE,
-        validate_security_descriptor,
+        validate_security_descriptor, SECURITY_DESCRIPTOR_RELATIVE_SIZE,
+        SECURITY_DESCRIPTOR_REVISION, SE_SELF_RELATIVE,
     },
-    streams::{FILE_STREAM_INFORMATION_HEADER_SIZE, encode_alternate_data_streams},
+    streams::{encode_alternate_data_streams, FILE_STREAM_INFORMATION_HEADER_SIZE},
 };
+use crate::windows::{FileBasicInfo, PlaceholderVersion};
 
 fn read_u16(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
@@ -115,7 +115,10 @@ fn placeholder_buffer_uses_variable_data_offsets_and_required_alignment() {
     assert_eq!(security_offset % 4, 0);
     assert_eq!(streams_offset % 8, 0);
     assert_eq!(raw.EaInformation.EaBufferSize as usize, 12);
-    assert_eq!(raw.SecurityInformation.SecurityBufferSize as usize, descriptor.len());
+    assert_eq!(
+        raw.SecurityInformation.SecurityBufferSize as usize,
+        descriptor.len()
+    );
     assert!(buffer.size() as usize >= streams_offset + FILE_STREAM_INFORMATION_HEADER_SIZE);
 }
 
@@ -127,8 +130,8 @@ fn security_descriptor_alignment_accounts_for_serialized_destination_prefix() {
         value[2..4].copy_from_slice(&SE_SELF_RELATIVE.to_le_bytes());
         value
     };
-    let auxiliary = PlaceholderAuxiliaryData::new(vec![], Some(descriptor), vec![])
-        .expect("auxiliary data");
+    let auxiliary =
+        PlaceholderAuxiliaryData::new(vec![], Some(descriptor), vec![]).expect("auxiliary data");
 
     for (serialized_destination_size_bytes, expected_offset) in [(44usize, 336usize), (46, 338)] {
         let buffer = PlaceholderInfoBuffer::new(

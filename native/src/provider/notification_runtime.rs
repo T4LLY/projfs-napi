@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::{
     diagnostics::{
-        DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
-        record as record_diagnostic,
+        record as record_diagnostic, DiagnosticEvent, DiagnosticOperation, DiagnosticStage,
+        SharedDiagnosticSink,
     },
     notification::{
         NotificationCompletion, NotificationDispatch, NotificationKind, NotificationMaskUpdate,
@@ -44,10 +44,7 @@ impl ProviderNotificationRuntime {
     fn registration_error(error: AsyncRegistrationError) -> NativeNotificationResponse {
         match error {
             AsyncRegistrationError::ShuttingDown | AsyncRegistrationError::Cancelled => {
-                NativeNotificationResponse::new(
-                    HResult::from_win32(ERROR_OPERATION_ABORTED),
-                    None,
-                )
+                NativeNotificationResponse::new(HResult::from_win32(ERROR_OPERATION_ABORTED), None)
             }
             AsyncRegistrationError::UnknownCommand | AsyncRegistrationError::AlreadyRegistered => {
                 NativeNotificationResponse::invalid_parameter()
@@ -72,7 +69,9 @@ impl ProviderNotificationRuntime {
         match Self::validate_response(kind, response) {
             Ok(response) => NativeNotificationResponse::new(
                 response.result(),
-                response.mask_update().map(NotificationMaskUpdate::to_native),
+                response
+                    .mask_update()
+                    .map(NotificationMaskUpdate::to_native),
             ),
             Err(()) => NativeNotificationResponse::invalid_parameter(),
         }
@@ -89,9 +88,9 @@ impl ProviderNotificationRuntime {
     ) {
         let response = match Self::validate_response(kind, response) {
             Ok(response) => response,
-            Err(()) => NotificationResponse::from_hresult(HResult::from_win32(
-                ERROR_INVALID_PARAMETER,
-            )),
+            Err(()) => {
+                NotificationResponse::from_hresult(HResult::from_win32(ERROR_INVALID_PARAMETER))
+            }
         };
         let mask = response
             .mask_update()
@@ -99,11 +98,8 @@ impl ProviderNotificationRuntime {
             .unwrap_or_else(NativeNotificationMask::use_existing);
         let diagnostics = diagnostics.clone();
         let _ = commands.complete_native(request_id, move |context, native_command_id| {
-            let result = context.complete_notification_command(
-                native_command_id,
-                response.result(),
-                mask,
-            );
+            let result =
+                context.complete_notification_command(native_command_id, response.result(), mask);
             record_diagnostic(
                 &diagnostics,
                 DiagnosticEvent::new(

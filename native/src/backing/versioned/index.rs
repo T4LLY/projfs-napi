@@ -33,16 +33,22 @@ pub(super) fn resolve_components(
     let mut parent = PathBuf::new();
     let mut found = None;
     for component in components {
-        let Some(items) = children.get(&parent) else { return Ok(None) };
+        let Some(items) = children.get(&parent) else {
+            return Ok(None);
+        };
         let mut comparison_error = None;
         let result = items.binary_search_by(|entry| {
-            compare_file_names(entry.name.as_os_str(), component.as_os_str()).unwrap_or_else(|error| {
-                comparison_error.get_or_insert(error);
-                Ordering::Equal
-            })
+            compare_file_names(entry.name.as_os_str(), component.as_os_str()).unwrap_or_else(
+                |error| {
+                    comparison_error.get_or_insert(error);
+                    Ordering::Equal
+                },
+            )
         });
         if let Some(error) = comparison_error {
-            return Err(format!("failed to compare projected path component: {error}"));
+            return Err(format!(
+                "failed to compare projected path component: {error}"
+            ));
         }
         let Ok(index) = result else { return Ok(None) };
         let entry = items[index].clone();
@@ -118,7 +124,10 @@ pub(super) fn sort_children(entries: &mut [Arc<VersionedEntry>]) -> Result<(), S
             .map_err(|error| format!("failed to compare projected file names: {error}"))?
             == Ordering::Equal
         {
-            return Err(format!("duplicate projected sibling name: {:?}", pair[1].name));
+            return Err(format!(
+                "duplicate projected sibling name: {:?}",
+                pair[1].name
+            ));
         }
     }
     Ok(())
@@ -132,17 +141,16 @@ pub(super) fn validate_unique_paths(paths: &mut [PathBuf]) -> Result<(), String>
     }
     for pair in paths.windows(2) {
         if compare_paths(&pair[0], &pair[1], &mut None) == Ordering::Equal {
-            return Err(format!("duplicate versioned file delta path: {}", pair[1].display()));
+            return Err(format!(
+                "duplicate versioned file delta path: {}",
+                pair[1].display()
+            ));
         }
     }
     Ok(())
 }
 
-fn compare_paths(
-    left: &Path,
-    right: &Path,
-    error: &mut Option<String>,
-) -> Ordering {
+fn compare_paths(left: &Path, right: &Path, error: &mut Option<String>) -> Ordering {
     let mut left_components = left.iter();
     let mut right_components = right.iter();
     loop {
@@ -171,9 +179,10 @@ pub(super) fn resolve_hydration_entry(
     let Some(version) = version else {
         return Ok(by_path);
     };
-    if by_path.as_ref().is_some_and(|entry| {
-        entry.placeholder.version().same_content(version)
-    }) {
+    if by_path
+        .as_ref()
+        .is_some_and(|entry| entry.placeholder.version().same_content(version))
+    {
         return Ok(by_path);
     }
 
@@ -182,6 +191,7 @@ pub(super) fn resolve_hydration_entry(
     // Only mismatches take this O(entries) fallback.
     let mut matching = snapshot.entries.values().filter(|entry| {
         entry.placeholder.metadata().kind() == EntryKind::File
+            && entry.placeholder.extended_info().is_none()
             && entry.placeholder.version().same_content(version)
     });
     let candidate = matching.next().cloned();

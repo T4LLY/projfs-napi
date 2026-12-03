@@ -1,12 +1,12 @@
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc,
 };
 
 use ::napi::{
-    Env, Status,
     bindgen_prelude::BigInt,
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
+    Env, Status,
 };
 use napi_derive::napi;
 
@@ -177,11 +177,12 @@ impl NapiDiagnosticSink {
 
 impl DiagnosticSink for NapiDiagnosticSink {
     fn record(&self, event: DiagnosticEvent) {
-        let Ok(sequence) = self.next_sequence.fetch_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |current| current.checked_add(1),
-        ) else {
+        let Ok(sequence) =
+            self.next_sequence
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                    current.checked_add(1)
+                })
+        else {
             return;
         };
         let _ = self.callback.call(

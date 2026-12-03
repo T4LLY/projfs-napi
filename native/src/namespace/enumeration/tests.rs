@@ -18,10 +18,7 @@ impl FakeSink {
 }
 
 impl DirectoryEntrySink for FakeSink {
-    fn push(
-        &mut self,
-        entry: &NamespaceEntry,
-    ) -> Result<DirectoryEntryFill, ProjectedFsError> {
+    fn push(&mut self, entry: &NamespaceEntry) -> Result<DirectoryEntryFill, ProjectedFsError> {
         if self.names.len() == self.capacity {
             return Ok(DirectoryEntryFill::InsufficientBuffer);
         }
@@ -122,31 +119,32 @@ fn search_expression_is_captured_until_restart() {
 
     let mut first = FakeSink::with_capacity(1);
     assert_eq!(
-        session.fill(0, Some(OsString::from("*.txt")), &current, &mut first).hresult(),
+        session
+            .fill(0, Some(OsString::from("*.txt")), &current, &mut first)
+            .hresult(),
         HResult::new(S_OK)
     );
     assert_eq!(first.names, vec![OsString::from("a.txt")]);
 
     let mut resumed = FakeSink::with_capacity(8);
     assert_eq!(
-        session.fill(
-            0,
-            Some(OsString::from("*.bin")),
-            &current,
-            &mut resumed,
-        ).hresult(),
+        session
+            .fill(0, Some(OsString::from("*.bin")), &current, &mut resumed,)
+            .hresult(),
         HResult::new(S_OK)
     );
     assert_eq!(resumed.names, vec![OsString::from("c.txt")]);
 
     let mut restarted = FakeSink::with_capacity(8);
     assert_eq!(
-        session.fill(
-            PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN,
-            Some(OsString::from("*.bin")),
-            &current,
-            &mut restarted,
-        ).hresult(),
+        session
+            .fill(
+                PRJ_CB_DATA_FLAG_ENUM_RESTART_SCAN,
+                Some(OsString::from("*.bin")),
+                &current,
+                &mut restarted,
+            )
+            .hresult(),
         HResult::new(S_OK)
     );
     assert_eq!(restarted.names, vec![OsString::from("b.bin")]);
@@ -253,5 +251,8 @@ fn continuation_keeps_the_first_retrieved_namespace_snapshot() {
         &entries(&["a", "b", "c"]),
         &mut restarted,
     );
-    assert_eq!(restarted.names, vec![OsString::from("a"), OsString::from("c")]);
+    assert_eq!(
+        restarted.names,
+        vec![OsString::from("a"), OsString::from("c")]
+    );
 }

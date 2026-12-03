@@ -61,5 +61,9 @@ mod tests {
         let _ = provider::mark_directory_as_placeholder;
         let _ = state::get_on_disk_file_state;
         let _ = provider::NativeProviderHandle::get_instance_info;
+        // Keep the optional module initializer reachable without invoking it
+        // with a fake Node-API environment.
+        #[cfg(feature = "perf-trace")]
+        let _ = super::initialize_performance_trace;
     }
 }

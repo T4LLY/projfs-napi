@@ -4,7 +4,7 @@ use std::{
     os::windows::ffi::OsStrExt,
 };
 
-use super::{PlaceholderVariableDataError, align_up};
+use super::{align_up, PlaceholderVariableDataError};
 
 pub(super) const FILE_STREAM_INFORMATION_HEADER_SIZE: usize = 24;
 
@@ -23,8 +23,8 @@ impl PlaceholderAlternateDataStream {
     ) -> std::result::Result<Self, PlaceholderVariableDataError> {
         let name = name.into();
         validate_stream_name(&name)?;
-        let size = i64::try_from(size)
-            .map_err(|_| PlaceholderVariableDataError::StreamSizeOutOfRange)?;
+        let size =
+            i64::try_from(size).map_err(|_| PlaceholderVariableDataError::StreamSizeOutOfRange)?;
         let allocation_size = i64::try_from(allocation_size)
             .map_err(|_| PlaceholderVariableDataError::StreamAllocationSizeOutOfRange)?;
         Ok(Self {

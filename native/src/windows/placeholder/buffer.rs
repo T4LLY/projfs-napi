@@ -1,16 +1,17 @@
 use std::{
-    alloc::{Layout, alloc_zeroed, dealloc},
+    alloc::{alloc_zeroed, dealloc, Layout},
     mem::{align_of, offset_of, size_of},
-    ptr::{NonNull, copy_nonoverlapping, write},
+    ptr::{copy_nonoverlapping, write, NonNull},
 };
 
 use windows_sys::Win32::Storage::ProjectedFileSystem::PRJ_PLACEHOLDER_INFO;
 
 use super::{
-    PlaceholderAlternateDataStream, PlaceholderAuxiliaryData, PlaceholderExtendedAttribute,
-    PlaceholderVariableDataError, align_up,
+    align_up,
     extended_attributes::{encode_extended_attributes, encoded_ea_size},
     streams::{encode_alternate_data_streams, encoded_stream_size},
+    PlaceholderAlternateDataStream, PlaceholderAuxiliaryData, PlaceholderExtendedAttribute,
+    PlaceholderVariableDataError,
 };
 use crate::windows::{FileBasicInfo, PlaceholderVersion, ProjectedFsError, Result};
 
@@ -47,10 +48,11 @@ impl PlaceholderInfoBuffer {
         );
         let streams_offset = reserve_region(&mut cursor, 8, streams.len());
         let allocation_size = cursor.max(size_of::<PRJ_PLACEHOLDER_INFO>());
-        let size = u32::try_from(allocation_size).map_err(|_| ProjectedFsError::AllocationFailed {
-            operation: "PRJ_PLACEHOLDER_INFO",
-            size: allocation_size,
-        })?;
+        let size =
+            u32::try_from(allocation_size).map_err(|_| ProjectedFsError::AllocationFailed {
+                operation: "PRJ_PLACEHOLDER_INFO",
+                size: allocation_size,
+            })?;
 
         let layout = Layout::from_size_align(allocation_size, align_of::<PRJ_PLACEHOLDER_INFO>())
             .expect("PRJ_PLACEHOLDER_INFO layout is valid");
@@ -180,8 +182,8 @@ fn checked_reserve(
     if size == 0 {
         return Ok(cursor);
     }
-    let offset = align_up(cursor, alignment)
-        .ok_or(PlaceholderVariableDataError::TotalSizeOutOfRange)?;
+    let offset =
+        align_up(cursor, alignment).ok_or(PlaceholderVariableDataError::TotalSizeOutOfRange)?;
     offset
         .checked_add(size)
         .ok_or(PlaceholderVariableDataError::TotalSizeOutOfRange)

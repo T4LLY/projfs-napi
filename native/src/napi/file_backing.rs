@@ -7,7 +7,7 @@ use crate::backing::{NativeFileBacking, NativeFileEntry};
 use super::{
     diagnostics::NativeDiagnosticHandlerHandle,
     notification::{
-        NativeNotificationHandlerHandle, NativeNotificationMapping, notification_registration,
+        notification_registration, NativeNotificationHandlerHandle, NativeNotificationMapping,
     },
     provider::{start_provider, NativeProviderHandle},
     types::{NativePlaceholderInfo, NativeProviderStartOptions},
@@ -58,9 +58,14 @@ impl NativeFileBackingHandle {
         notification_mappings: Option<Vec<NativeNotificationMapping>>,
         diagnostic_handler: Option<&NativeDiagnosticHandlerHandle>,
     ) -> ::napi::Result<NativeProviderHandle> {
-        let notifications =
-            notification_registration(notification_handler, notification_mappings)?;
+        let notifications = notification_registration(notification_handler, notification_mappings)?;
         let diagnostics = diagnostic_handler.map(NativeDiagnosticHandlerHandle::sink);
-        start_provider(root, self.inner.clone(), options, notifications, diagnostics)
+        start_provider(
+            root,
+            self.inner.clone(),
+            options,
+            notifications,
+            diagnostics,
+        )
     }
 }

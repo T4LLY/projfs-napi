@@ -10,9 +10,9 @@ use windows_sys::Win32::Storage::ProjectedFileSystem::{
 };
 
 use crate::windows::{
-    DirectoryEntryBufferHandle, DirectoryEntryFill, E_FAIL, ERROR_INSUFFICIENT_BUFFER,
-    ERROR_INVALID_PARAMETER, GuidValue, HResult, ProjectedFsError, S_OK, compare_file_names,
-    file_name_matches, name_contains_wildcards,
+    compare_file_names, file_name_matches, name_contains_wildcards, DirectoryEntryBufferHandle,
+    DirectoryEntryFill, GuidValue, HResult, ProjectedFsError, ERROR_INSUFFICIENT_BUFFER,
+    ERROR_INVALID_PARAMETER, E_FAIL, S_OK,
 };
 
 use super::entry::{EntryExtendedInfo, NamespaceEntry};
@@ -49,10 +49,18 @@ impl EnumerationFillOutcome {
         Self::completed(hresult, 0, 0, false)
     }
 
-    pub(crate) const fn hresult(self) -> HResult { self.hresult }
-    pub(crate) const fn matched_item_count(self) -> u32 { self.matched_item_count }
-    pub(crate) const fn projected_item_count(self) -> u32 { self.projected_item_count }
-    pub(crate) const fn buffer_full(self) -> bool { self.buffer_full }
+    pub(crate) const fn hresult(self) -> HResult {
+        self.hresult
+    }
+    pub(crate) const fn matched_item_count(self) -> u32 {
+        self.matched_item_count
+    }
+    pub(crate) const fn projected_item_count(self) -> u32 {
+        self.projected_item_count
+    }
+    pub(crate) const fn buffer_full(self) -> bool {
+        self.buffer_full
+    }
 }
 
 impl DirectoryEnumerations {
@@ -67,11 +75,7 @@ impl DirectoryEnumerations {
     }
 
     pub(crate) fn end(&self, enumeration_id: GuidValue) -> Result<(), EnumerationError> {
-        if self
-            .lock()
-            .remove(&enumeration_id.as_u128())
-            .is_none()
-        {
+        if self.lock().remove(&enumeration_id.as_u128()).is_none() {
             return Err(EnumerationError::UnknownEnumeration);
         }
         Ok(())
@@ -242,7 +246,10 @@ impl EnumerationSession {
                 }
                 Err(error) => {
                     return EnumerationFillOutcome::completed(
-                        native_error_hresult(error), matched, added, false,
+                        native_error_hresult(error),
+                        matched,
+                        added,
+                        false,
                     );
                 }
                 Ok(true) => matched = matched.saturating_add(1),
@@ -254,7 +261,10 @@ impl EnumerationSession {
                     added = added.saturating_add(1);
                     if return_single {
                         return EnumerationFillOutcome::completed(
-                            HResult::new(S_OK), matched, added, false,
+                            HResult::new(S_OK),
+                            matched,
+                            added,
+                            false,
                         );
                     }
                 }
@@ -268,7 +278,10 @@ impl EnumerationSession {
                 }
                 Err(error) => {
                     return EnumerationFillOutcome::completed(
-                        native_error_hresult(error), matched, added, false,
+                        native_error_hresult(error),
+                        matched,
+                        added,
+                        false,
                     );
                 }
             }
@@ -297,9 +310,7 @@ fn matches_search(search: &CapturedSearch, name: &OsStr) -> Result<bool, Project
     match search {
         CapturedSearch::All => Ok(true),
         CapturedSearch::Wildcard(pattern) => file_name_matches(name, pattern),
-        CapturedSearch::Exact(pattern) => {
-            Ok(compare_file_names(name, pattern)? == Ordering::Equal)
-        }
+        CapturedSearch::Exact(pattern) => Ok(compare_file_names(name, pattern)? == Ordering::Equal),
     }
 }
 
@@ -316,9 +327,7 @@ impl DirectoryEntrySink for ProjFsEntrySink {
         self.buffer.fill_entry(
             entry.name(),
             entry.metadata().to_file_basic_info(),
-            entry
-                .extended_info()
-                .map(EntryExtendedInfo::symlink_target),
+            entry.extended_info().map(EntryExtendedInfo::symlink_target),
         )
     }
 }
@@ -328,15 +337,15 @@ fn sort_entries(entries: &mut [NamespaceEntry]) -> Result<(), ProjectedFsError> 
     // inputs required by PrjFileNameCompare cannot fail here. Keep the sort at
     // the ProjFS boundary rather than substituting Rust/Unicode collation.
     let mut comparison_error = None;
-    entries.sort_by(|left, right| {
-        match compare_file_names(left.name(), right.name()) {
+    entries.sort_by(
+        |left, right| match compare_file_names(left.name(), right.name()) {
             Ok(ordering) => ordering,
             Err(error) => {
                 comparison_error.get_or_insert(error);
                 Ordering::Equal
             }
-        }
-    });
+        },
+    );
     comparison_error.map_or(Ok(()), Err)
 }
 

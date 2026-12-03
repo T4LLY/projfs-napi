@@ -14,6 +14,32 @@ use super::NativeFileBackingBuildError;
 
 const SOURCE_VALIDATION_MAX_WORKERS: usize = 8;
 
+/// Freeze a regular file's source path before metadata validation and storage.
+/// Do not canonicalize: the immutable-source policy must still see and reject
+/// a final-component file symlink rather than silently following it.
+pub(in crate::backing) fn freeze_source_path(
+    virtual_path: &Path,
+    placeholder: &PlaceholderInfo,
+    source_path: Option<PathBuf>,
+) -> Result<Option<PathBuf>, NativeFileBackingBuildError> {
+    let Some(source_path) = source_path else {
+        return Ok(None);
+    };
+    if placeholder.metadata().kind() != EntryKind::File
+        || placeholder.extended_info().is_some()
+        || source_path.is_absolute()
+    {
+        return Ok(Some(source_path));
+    }
+    std::path::absolute(&source_path)
+        .map(Some)
+        .map_err(|error| NativeFileBackingBuildError::SourceUnavailable {
+            path: virtual_path.to_path_buf(),
+            source_path,
+            detail: error.to_string(),
+        })
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum SourceValidationPolicy {
     Regular,
@@ -57,11 +83,14 @@ fn validate_sources_with_policy<'a>(
         let is_file = placeholder.metadata().kind() == EntryKind::File;
         let validation = match (is_file, is_symlink, source_path) {
             (true, false, Some(source_path)) => {
-                let source_index = *source_indexes.entry(source_path.clone()).or_insert_with(|| {
-                    let index = source_paths.len();
-                    source_paths.push(source_path.clone());
-                    index
-                });
+                let source_index =
+                    *source_indexes
+                        .entry(source_path.clone())
+                        .or_insert_with(|| {
+                            let index = source_paths.len();
+                            source_paths.push(source_path.clone());
+                            index
+                        });
                 Validation::File {
                     virtual_path: virtual_path.to_path_buf(),
                     source_path: source_path.clone(),
@@ -139,8 +168,7 @@ struct SourceObservation {
 
 impl SourceObservation {
     fn is_regular_file(self, policy: SourceValidationPolicy) -> bool {
-        self.is_file
-            && (policy != SourceValidationPolicy::Immutable || !self.is_symlink_file)
+        self.is_file && (policy != SourceValidationPolicy::Immutable || !self.is_symlink_file)
     }
 }
 

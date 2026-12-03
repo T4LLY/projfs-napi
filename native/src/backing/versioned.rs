@@ -1,6 +1,4 @@
 use std::{
-    cmp::Reverse,
-    collections::{HashMap as StdHashMap, HashSet},
     ffi::{OsStr, OsString},
     path::PathBuf,
     sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
@@ -8,11 +6,11 @@ use std::{
 
 use im::HashMap;
 
+mod delta;
 mod index;
 use index::{
-    normalize_declared_path, parent_path, path_depth, resolve_components,
-    resolve_hydration_entry, resolve_path,
-    sort_children, update_parent_children_batch, validate_unique_paths,
+    parent_path, path_depth, resolve_components, resolve_hydration_entry, resolve_path,
+    sort_children,
 };
 
 use crate::{
@@ -26,9 +24,6 @@ use super::{
     DirectoryEnumerationRequest, FileData, FileReadRequest, PlaceholderRequest,
 };
 
-/// Child changes grouped under one parent directory while applying a delta.
-type ParentBatch = (PathBuf, Vec<(PathBuf, Option<Arc<VersionedEntry>>)>);
-
 #[derive(Clone, Debug)]
 pub(crate) struct NativeVersionedFileChange {
     path: PathBuf,
@@ -37,7 +32,10 @@ pub(crate) struct NativeVersionedFileChange {
 
 impl NativeVersionedFileChange {
     pub(crate) fn new(path: impl Into<PathBuf>, entry: Option<NativeFileEntry>) -> Self {
-        Self { path: path.into(), entry }
+        Self {
+            path: path.into(),
+            entry,
+        }
     }
 }
 
@@ -71,8 +69,16 @@ impl NativeVersionedFileBacking {
     pub(crate) fn apply_delta(&self, delta: NativeVersionedFileDelta) -> Result<(), String> {
         let current = read_lock(&self.snapshot).clone();
         let next = Arc::new(current.apply_delta(delta)?);
+        self.publish_delta(&current, next)
+    }
+
+    fn publish_delta(
+        &self,
+        current: &Arc<VersionedFileSnapshot>,
+        next: Arc<VersionedFileSnapshot>,
+    ) -> Result<(), String> {
         let mut slot = write_lock(&self.snapshot);
-        if slot.generation.as_ref() != current.generation.as_ref() {
+        if !Arc::ptr_eq(&slot, current) {
             return Err("versioned file backing changed while applying delta".to_owned());
         }
         *slot = next;
@@ -161,8 +167,11 @@ impl BackingSource for PinnedVersionedFileBacking {
         request: FileReadRequest,
         completion: BackingCompletion<FileData>,
     ) -> BackingDispatch<FileData> {
-        self.snapshot
-            .dispatch_read_for_version(request, completion, self.requested_version.as_ref())
+        self.snapshot.dispatch_read_for_version(
+            request,
+            completion,
+            self.requested_version.as_ref(),
+        )
     }
 }
 
@@ -287,7 +296,8 @@ impl VersionedFileSnapshot {
                 .position(|entry| path_depth(&entry.path) != depth)
                 .map(|offset| cursor + offset)
                 .unwrap_or(pending.len());
-            let mut additions = std::collections::HashMap::<PathBuf, Vec<Arc<VersionedEntry>>>::new();
+            let mut additions =
+                std::collections::HashMap::<PathBuf, Vec<Arc<VersionedEntry>>>::new();
 
             let parent_resolution_span = crate::perf_trace::perf_span!(
                 "parent-resolution",
@@ -301,16 +311,21 @@ impl VersionedFileSnapshot {
                     PathBuf::new()
                 } else {
                     resolve_path(&children, declared_parent.as_os_str())?
-                        .ok_or_else(|| format!(
-                            "versioned projected parent is missing: {}",
-                            declared_parent.display(),
-                        ))?
+                        .ok_or_else(|| {
+                            format!(
+                                "versioned projected parent is missing: {}",
+                                declared_parent.display(),
+                            )
+                        })?
                         .path
                         .clone()
                 };
                 if !parent.as_os_str().is_empty() {
                     let parent_entry = indexed.get(&parent).ok_or_else(|| {
-                        format!("versioned projected parent is missing: {}", parent.display())
+                        format!(
+                            "versioned projected parent is missing: {}",
+                            parent.display()
+                        )
                     })?;
                     if parent_entry.placeholder.metadata().kind() != EntryKind::Directory
                         || parent_entry.placeholder.extended_info().is_some()
@@ -351,210 +366,6 @@ impl VersionedFileSnapshot {
         })
     }
 
-    fn apply_delta(&self, delta: NativeVersionedFileDelta) -> Result<Self, String> {
-        if delta.base_generation != self.generation.as_ref() {
-            return Err(format!(
-                "stale versioned file delta: expected base {}, got {}",
-                self.generation, delta.base_generation,
-            ));
-        }
-        validate_generation(&delta.generation, Some(&delta.base_generation))?;
-
-        enum Change {
-            Delete(PathBuf),
-            Upsert(PathBuf, Arc<VersionedEntry>),
-        }
-
-        let mut seen = HashSet::with_capacity(delta.changes.len());
-        let mut deletes = Vec::new();
-        let mut upserts = Vec::new();
-        let mut declared_paths = Vec::with_capacity(delta.changes.len());
-        for change in delta.changes {
-            let path = normalize_declared_path(&change.path)?;
-            if !seen.insert(path.clone()) {
-                return Err(format!("duplicate versioned file delta path: {}", path.display()));
-            }
-            declared_paths.push(path.clone());
-            match change.entry {
-                None => deletes.push(Change::Delete(path)),
-                Some(entry) => {
-                    let parsed = Arc::new(parse_entry(entry)?);
-                    if parsed.path != path {
-                        return Err(format!(
-                            "versioned file delta entry path mismatch: expected {}, got {}",
-                            path.display(),
-                            parsed.path.display(),
-                        ));
-                    }
-                    upserts.push(Change::Upsert(path, parsed));
-                }
-            }
-        }
-
-        validate_unique_paths(&mut declared_paths)?;
-
-        deletes.sort_by_key(|change| match change {
-            Change::Delete(path) => Reverse(path_depth(path)),
-            Change::Upsert(_, _) => unreachable!(),
-        });
-        upserts.sort_by_key(|change| match change {
-            Change::Upsert(path, _) => path_depth(path),
-            Change::Delete(_) => unreachable!(),
-        });
-
-        let mut entries = self.entries.clone();
-        let mut children = self.children.clone();
-
-        let mut cursor = 0;
-        while cursor < deletes.len() {
-            let depth = match &deletes[cursor] {
-                Change::Delete(path) => path_depth(path),
-                Change::Upsert(_, _) => unreachable!(),
-            };
-            let mut end = cursor + 1;
-            while end < deletes.len()
-                && match &deletes[end] {
-                    Change::Delete(path) => path_depth(path) == depth,
-                    Change::Upsert(_, _) => unreachable!(),
-                }
-            {
-                end += 1;
-            }
-
-            let mut parent_batches: Vec<ParentBatch> = Vec::new();
-            let mut batch_indices = StdHashMap::new();
-            for change in &deletes[cursor..end] {
-                let Change::Delete(path) = change else { unreachable!() };
-                let Some(existing) = resolve_path(&children, path.as_os_str())? else {
-                    return Err(format!(
-                        "versioned file delete target is missing: {}",
-                        path.display()
-                    ));
-                };
-                let effective_path = existing.path.clone();
-                if existing.placeholder.metadata().kind() == EntryKind::Directory
-                    && children
-                        .get(&effective_path)
-                        .is_some_and(|items| !items.is_empty())
-                {
-                    return Err(format!(
-                        "versioned projected directory delete still has children: {}",
-                        effective_path.display(),
-                    ));
-                }
-
-                entries.remove(&effective_path);
-                children.remove(&effective_path);
-                let parent = parent_path(&effective_path);
-                let batch_index = *batch_indices.entry(parent.clone()).or_insert_with(|| {
-                    let index = parent_batches.len();
-                    parent_batches.push((parent, Vec::new()));
-                    index
-                });
-                parent_batches[batch_index]
-                    .1
-                    .push((effective_path, None));
-            }
-
-            for (parent, changes) in parent_batches {
-                update_parent_children_batch(&mut children, &parent, changes)?;
-            }
-            cursor = end;
-        }
-
-        let mut cursor = 0;
-        while cursor < upserts.len() {
-            let depth = match &upserts[cursor] {
-                Change::Upsert(path, _) => path_depth(path),
-                Change::Delete(_) => unreachable!(),
-            };
-            let mut end = cursor + 1;
-            while end < upserts.len()
-                && match &upserts[end] {
-                    Change::Upsert(path, _) => path_depth(path) == depth,
-                    Change::Delete(_) => unreachable!(),
-                }
-            {
-                end += 1;
-            }
-
-            let mut parent_batches: Vec<ParentBatch> = Vec::new();
-            let mut batch_indices = StdHashMap::new();
-            for change in &upserts[cursor..end] {
-                let Change::Upsert(path, entry) = change else { unreachable!() };
-                let declared_parent = parent_path(path);
-                let parent = if declared_parent.as_os_str().is_empty() {
-                    PathBuf::new()
-                } else {
-                    let parent_entry = resolve_path(&children, declared_parent.as_os_str())?
-                        .ok_or_else(|| {
-                            format!(
-                                "versioned projected parent is missing: {}",
-                                declared_parent.display(),
-                            )
-                        })?;
-                    if parent_entry.placeholder.metadata().kind() != EntryKind::Directory
-                        || parent_entry.placeholder.extended_info().is_some()
-                    {
-                        return Err(format!(
-                            "versioned projected parent is not an ordinary directory: {}",
-                            parent_entry.path.display(),
-                        ));
-                    }
-                    parent_entry.path.clone()
-                };
-                let existing = resolve_path(&children, path.as_os_str())?;
-                let effective_path = existing
-                    .as_ref()
-                    .map(|existing| existing.path.clone())
-                    .unwrap_or_else(|| parent.join(&entry.name));
-                if let Some(existing) = existing {
-                    if existing.placeholder.metadata().kind() == EntryKind::Directory
-                        && (entry.placeholder.metadata().kind() != EntryKind::Directory
-                            || entry.placeholder.extended_info().is_some())
-                        && children
-                            .get(&effective_path)
-                            .is_some_and(|items| !items.is_empty())
-                    {
-                        return Err(format!(
-                            "versioned projected directory replacement still has children: {}",
-                            effective_path.display(),
-                        ));
-                    }
-                }
-                let entry = Arc::new(VersionedEntry {
-                    path: effective_path.clone(),
-                    name: effective_path
-                        .file_name()
-                        .expect("non-root projected path")
-                        .to_os_string(),
-                    placeholder: entry.placeholder.clone(),
-                    source_path: entry.source_path.clone(),
-                });
-                entries.insert(effective_path.clone(), entry.clone());
-                let batch_index = *batch_indices.entry(parent.clone()).or_insert_with(|| {
-                    let index = parent_batches.len();
-                    parent_batches.push((parent, Vec::new()));
-                    index
-                });
-                parent_batches[batch_index]
-                    .1
-                    .push((effective_path, Some(entry)));
-            }
-
-            for (parent, changes) in parent_batches {
-                update_parent_children_batch(&mut children, &parent, changes)?;
-            }
-            cursor = end;
-        }
-
-        Ok(Self {
-            generation: Arc::from(delta.generation),
-            entries,
-            children,
-        })
-    }
-
     fn resolve_request(&self, path: &OsStr) -> Result<Option<Arc<VersionedEntry>>, BackingError> {
         let components = parse_virtual_path(path, true).map_err(|detail| {
             BackingError::new(
@@ -588,7 +399,12 @@ impl VersionedFileSnapshot {
                 .path
                 .clone()
         };
-        let entries = self.children.get(&parent).map(Arc::as_ref).map(Vec::as_slice).unwrap_or(&[]);
+        let entries = self
+            .children
+            .get(&parent)
+            .map(Arc::as_ref)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         entries.iter().map(|entry| namespace_entry(entry)).collect()
     }
 }
@@ -606,9 +422,15 @@ fn parse_entry(input: NativeFileEntry) -> Result<VersionedEntry, String> {
 
 fn parse_entry_unvalidated(input: NativeFileEntry) -> Result<VersionedEntry, String> {
     let (path, placeholder, source_path) = input.into_parts();
-    let components = parse_virtual_path(path.as_os_str(), false)
-        .map_err(|detail| format!("invalid versioned projected path {}: {detail}", path.display()))?;
+    let components = parse_virtual_path(path.as_os_str(), false).map_err(|detail| {
+        format!(
+            "invalid versioned projected path {}: {detail}",
+            path.display()
+        )
+    })?;
     let name = components.last().expect("non-root projected path").clone();
+    let source_path = source_validation::freeze_source_path(&path, &placeholder, source_path)
+        .map_err(|error| error.to_string())?;
     Ok(VersionedEntry {
         path: components.iter().collect(),
         name,
@@ -650,7 +472,8 @@ fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 }
 
 fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    lock.write().unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock.write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

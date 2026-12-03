@@ -1,4 +1,4 @@
-use super::{PlaceholderVariableDataError, align_up};
+use super::{align_up, PlaceholderVariableDataError};
 
 pub(super) const FILE_NEED_EA: u8 = 0x80;
 const FILE_FULL_EA_INFORMATION_HEADER_SIZE: usize = 8;
@@ -77,10 +77,8 @@ pub(super) fn encode_extended_attributes(attributes: &[PlaceholderExtendedAttrib
     let mut output = vec![0u8; size];
     let mut cursor = 0usize;
     for (index, attribute) in attributes.iter().enumerate() {
-        let raw_size = FILE_FULL_EA_INFORMATION_HEADER_SIZE
-            + attribute.name.len()
-            + 1
-            + attribute.value.len();
+        let raw_size =
+            FILE_FULL_EA_INFORMATION_HEADER_SIZE + attribute.name.len() + 1 + attribute.value.len();
         let entry_size = if index + 1 == attributes.len() {
             raw_size
         } else {
@@ -99,8 +97,7 @@ pub(super) fn encode_extended_attributes(attributes: &[PlaceholderExtendedAttrib
         let name_start = cursor + FILE_FULL_EA_INFORMATION_HEADER_SIZE;
         output[name_start..name_start + attribute.name.len()].copy_from_slice(&attribute.name);
         let value_start = name_start + attribute.name.len() + 1;
-        output[value_start..value_start + attribute.value.len()]
-            .copy_from_slice(&attribute.value);
+        output[value_start..value_start + attribute.value.len()].copy_from_slice(&attribute.value);
         cursor += entry_size;
     }
     output

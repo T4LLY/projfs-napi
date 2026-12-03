@@ -56,10 +56,7 @@ impl HydrationPlan {
         })
     }
 
-    pub(crate) fn chunks(
-        self,
-        max_write_length: u32,
-    ) -> Result<HydrationChunks, HydrationError> {
+    pub(crate) fn chunks(self, max_write_length: u32) -> Result<HydrationChunks, HydrationError> {
         let span = self.write_end - self.write_start;
         if span == 0 {
             return Ok(HydrationChunks {
@@ -77,8 +74,8 @@ impl HydrationPlan {
         let alignment = self.write_alignment as u64;
         let max_write_length_u64 = max_write_length as u64;
         let max_aligned_length = max_write_length_u64 - (max_write_length_u64 % alignment);
-        let whole_span_can_be_final_write = self.write_end == self.file_size
-            && span <= max_write_length_u64;
+        let whole_span_can_be_final_write =
+            self.write_end == self.file_size && span <= max_write_length_u64;
         if max_aligned_length == 0 && !whole_span_can_be_final_write {
             return Err(HydrationError::ChunkLimitBelowAlignment {
                 max_write_length,

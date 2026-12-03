@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     diagnostics::{
-        DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
-        record_sink,
+        record_sink, DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
     },
     windows::{
         NativeCallbackOperation, NativeProviderEvent, NativeProviderObserver,

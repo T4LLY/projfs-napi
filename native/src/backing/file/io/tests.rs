@@ -1,8 +1,7 @@
 use std::{
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc,
+        mpsc, Arc,
     },
     time::Duration,
 };
@@ -37,7 +36,10 @@ fn deferred_completion() -> (
 fn executor_queue_saturation_fails_closed_as_unavailable() {
     let error = executor_submit_error(ExecutorSubmitError::QueueFull);
     assert_eq!(error.kind(), BackingErrorKind::Unavailable);
-    assert_eq!(error.to_string(), "native file backing executor queue is full");
+    assert_eq!(
+        error.to_string(),
+        "native file backing executor queue is full"
+    );
 }
 
 #[test]
@@ -119,10 +121,11 @@ fn retired_queued_read_is_discarded_before_local_io_starts() {
     let read_started = Arc::new(AtomicBool::new(false));
     let worker_read_started = read_started.clone();
     let (completion, result) = deferred_completion();
-    let dispatch = dispatch_deferred_read(&executor, FileReadAdmission::New, completion, move || {
-        worker_read_started.store(true, Ordering::SeqCst);
-        Ok(FileData::new(vec![1]))
-    });
+    let dispatch =
+        dispatch_deferred_read(&executor, FileReadAdmission::New, completion, move || {
+            worker_read_started.store(true, Ordering::SeqCst);
+            Ok(FileData::new(vec![1]))
+        });
     let BackingDispatch::Pending(Some(retirement)) = dispatch else {
         panic!("queued read must be pending");
     };
@@ -149,11 +152,12 @@ fn retirement_during_running_read_discards_late_result() {
     let (read_entered_tx, read_entered_rx) = mpsc::channel();
     let (release_read_tx, release_read_rx) = mpsc::channel();
     let (completion, result) = deferred_completion();
-    let dispatch = dispatch_deferred_read(&executor, FileReadAdmission::New, completion, move || {
-        read_entered_tx.send(()).expect("announce read start");
-        release_read_rx.recv().expect("release read");
-        Ok(FileData::new(vec![1, 2, 3]))
-    });
+    let dispatch =
+        dispatch_deferred_read(&executor, FileReadAdmission::New, completion, move || {
+            read_entered_tx.send(()).expect("announce read start");
+            release_read_rx.recv().expect("release read");
+            Ok(FileData::new(vec![1, 2, 3]))
+        });
     let BackingDispatch::Pending(Some(retirement)) = dispatch else {
         panic!("running read must be pending");
     };
@@ -200,7 +204,10 @@ fn saturated_read_queue_fails_dispatch_without_completion() {
         panic!("saturated read must fail inline");
     };
     assert_eq!(error.kind(), BackingErrorKind::Unavailable);
-    assert_eq!(error.to_string(), "native file backing executor queue is full");
+    assert_eq!(
+        error.to_string(),
+        "native file backing executor queue is full"
+    );
     assert!(result.try_recv().is_err());
 
     release_worker_tx.send(()).expect("release worker");
@@ -237,11 +244,16 @@ fn accepted_read_continuation_waits_for_capacity_without_failing_mid_hydration()
         assert!(matches!(dispatch, BackingDispatch::Pending(Some(_))));
     });
 
-    let first = dispatch_deferred_read(&executor, FileReadAdmission::New, first_completion, move || {
-        first_entered_tx.send(()).expect("announce first read");
-        release_first_rx.recv().expect("release first read");
-        Ok(FileData::new(vec![1]))
-    });
+    let first = dispatch_deferred_read(
+        &executor,
+        FileReadAdmission::New,
+        first_completion,
+        move || {
+            first_entered_tx.send(()).expect("announce first read");
+            release_first_rx.recv().expect("release first read");
+            Ok(FileData::new(vec![1]))
+        },
+    );
     assert!(matches!(first, BackingDispatch::Pending(Some(_))));
     first_entered_rx
         .recv_timeout(Duration::from_secs(1))

@@ -199,9 +199,7 @@ pub(crate) enum NotificationMappingError {
     ParentTraversal,
 }
 
-pub(crate) fn prepare_mappings(
-    mappings: &[NotificationMapping],
-) -> Vec<NativeNotificationMapping> {
+pub(crate) fn prepare_mappings(mappings: &[NotificationMapping]) -> Vec<NativeNotificationMapping> {
     let mut mappings = mappings.to_vec();
     // IMPORTANT: Microsoft Learn is internally inconsistent about overlapping
     // PRJ_NOTIFICATION_MAPPING order. The PRJ_NOTIFICATION_MAPPING prose says
@@ -280,11 +278,8 @@ mod tests {
             NotificationSelection::Events(NotificationSet::empty()),
         )
         .expect("first mapping");
-        let second = NotificationMapping::new(
-            "second",
-            NotificationSelection::Suppress,
-        )
-        .expect("second mapping");
+        let second = NotificationMapping::new("second", NotificationSelection::Suppress)
+            .expect("second mapping");
 
         let prepared = prepare_mappings(&[first, second]);
         assert_eq!(prepared[0].root(), OsStr::new("first"));

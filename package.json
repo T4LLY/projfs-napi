@@ -1,6 +1,6 @@
 {
   "name": "@t4lly/projfs-napi",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "cpu": ["x64"],
   "os": ["win32"],
   "type": "module",

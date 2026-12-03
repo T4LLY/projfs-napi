@@ -1,22 +1,20 @@
 use std::{
     fs::File,
     os::windows::fs::FileExt,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock,
     },
     thread,
 };
 
-use crate::{
-    executor::{BlockingExecutor, ExecutorStartError, ExecutorSubmitError},
-};
+use crate::executor::{BlockingExecutor, ExecutorStartError, ExecutorSubmitError};
 
 use super::super::{
-    BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingRetirement, FileData,
-    FileReadAdmission, FileReadRequest,
+    BackingCompletion, BackingDispatch, BackingError, BackingErrorKind, BackingRetirement,
+    FileData, FileReadAdmission, FileReadRequest,
 };
 
 #[cfg(debug_assertions)]
@@ -122,10 +120,7 @@ impl NativeFileReadExecutor {
             // package-owned waiter is enough to transfer already-accepted
             // hydration chunks back into the bounded I/O lane as capacity
             // becomes available.
-            continuation_admission: BlockingExecutor::new(
-                1,
-                "projfs-native-file-admission",
-            )?,
+            continuation_admission: BlockingExecutor::new(1, "projfs-native-file-admission")?,
             waiting_continuations: Arc::new(AtomicUsize::new(0)),
         })
     }

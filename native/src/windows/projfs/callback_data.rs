@@ -1,8 +1,8 @@
 use std::{ffi::OsString, marker::PhantomData};
 
-use windows_sys::{core::PCWSTR, Win32::Storage::ProjectedFileSystem::PRJ_CALLBACK_DATA};
 #[cfg(test)]
 use windows_sys::Win32::Storage::ProjectedFileSystem::PRJ_NAMESPACE_VIRTUALIZATION_CONTEXT;
+use windows_sys::{core::PCWSTR, Win32::Storage::ProjectedFileSystem::PRJ_CALLBACK_DATA};
 
 use super::{
     context::VirtualizationContextRef,

@@ -118,9 +118,7 @@ pub(crate) struct NotificationCompletion {
 }
 
 impl NotificationCompletion {
-    pub(crate) fn new(
-        complete: impl FnOnce(NotificationResponse) + Send + 'static,
-    ) -> Self {
+    pub(crate) fn new(complete: impl FnOnce(NotificationResponse) + Send + 'static) -> Self {
         Self {
             complete: Some(Box::new(complete)),
         }

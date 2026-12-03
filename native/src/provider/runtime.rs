@@ -6,21 +6,18 @@ use crate::{
         PlaceholderRequest,
     },
     diagnostics::{
-        DiagnosticEvent, DiagnosticOperation, DiagnosticStage, SharedDiagnosticSink,
-        record as record_diagnostic,
+        record as record_diagnostic, DiagnosticEvent, DiagnosticOperation, DiagnosticStage,
+        SharedDiagnosticSink,
     },
     namespace::PlaceholderInfo,
     windows::{
         CallbackData, DirectoryEntryBufferHandle, GuidValue, HResult, RequiredCallbacks,
-        SearchExpression, E_FAIL, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
-        ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, S_OK,
-        VirtualizationContextRef,
+        SearchExpression, VirtualizationContextRef, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
+        ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, E_FAIL, S_OK,
     },
 };
 
-use super::{
-    requests::{AsyncCommand, AsyncRegistrationError, CommandCoordinator, RequestId},
-};
+use super::requests::{AsyncCommand, AsyncRegistrationError, CommandCoordinator, RequestId};
 
 mod enumeration;
 mod hydration;
@@ -43,11 +40,8 @@ impl ProviderRuntime {
         commands: Arc<CommandCoordinator>,
         diagnostics: Option<SharedDiagnosticSink>,
     ) -> Self {
-        let enumeration = EnumerationRuntime::new(
-            backing.clone(),
-            commands.clone(),
-            diagnostics.clone(),
-        );
+        let enumeration =
+            EnumerationRuntime::new(backing.clone(), commands.clone(), diagnostics.clone());
         Self {
             backing,
             commands,
@@ -71,14 +65,17 @@ impl ProviderRuntime {
     }
 
     fn register(&self, data: CallbackData<'_>) -> Result<AsyncCommand, HResult> {
-        self.commands.register_async(data).map_err(|error| match error {
-            AsyncRegistrationError::ShuttingDown | AsyncRegistrationError::Cancelled => {
-                HResult::from_win32(ERROR_OPERATION_ABORTED)
-            }
-            AsyncRegistrationError::UnknownCommand | AsyncRegistrationError::AlreadyRegistered => {
-                HResult::from_win32(ERROR_INVALID_PARAMETER)
-            }
-        })
+        self.commands
+            .register_async(data)
+            .map_err(|error| match error {
+                AsyncRegistrationError::ShuttingDown | AsyncRegistrationError::Cancelled => {
+                    HResult::from_win32(ERROR_OPERATION_ABORTED)
+                }
+                AsyncRegistrationError::UnknownCommand
+                | AsyncRegistrationError::AlreadyRegistered => {
+                    HResult::from_win32(ERROR_INVALID_PARAMETER)
+                }
+            })
     }
 
     fn callback_path(data: CallbackData<'_>) -> Result<OsString, HResult> {
@@ -195,12 +192,7 @@ impl RequiredCallbacks for ProviderRuntime {
         }
     }
 
-    fn get_file_data(
-        &self,
-        data: CallbackData<'_>,
-        byte_offset: u64,
-        length: u32,
-    ) -> HResult {
+    fn get_file_data(&self, data: CallbackData<'_>, byte_offset: u64, length: u32) -> HResult {
         self.record_callback(
             data,
             DiagnosticStage::ProviderRuntimeEntered,
@@ -301,7 +293,6 @@ impl RequiredCallbacks for ProviderRuntime {
         }
     }
 }
-
 
 fn backing_error(error: BackingError) -> HResult {
     match error.kind() {

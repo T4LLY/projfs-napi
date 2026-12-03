@@ -2,15 +2,15 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     sync::{
-        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard,
     },
 };
 
 use ::napi::{
-    Env, Status,
     bindgen_prelude::BigInt,
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
+    Env, Status,
 };
 use napi_derive::napi;
 
@@ -21,7 +21,7 @@ use crate::{
         NotificationKind, NotificationMapping, NotificationMaskUpdate, NotificationRegistration,
         NotificationResponse, NotificationSelection, NotificationSet,
     },
-    windows::{E_FAIL, ERROR_INVALID_PARAMETER, ERROR_OPERATION_ABORTED, HResult},
+    windows::{HResult, ERROR_INVALID_PARAMETER, ERROR_OPERATION_ABORTED, E_FAIL},
 };
 
 use super::unref_threadsafe_function;
@@ -60,12 +60,8 @@ impl NativeNotificationKind {
             Self::FileHandleClosedNoModification => {
                 NotificationKind::FileHandleClosedNoModification
             }
-            Self::FileHandleClosedFileModified => {
-                NotificationKind::FileHandleClosedFileModified
-            }
-            Self::FileHandleClosedFileDeleted => {
-                NotificationKind::FileHandleClosedFileDeleted
-            }
+            Self::FileHandleClosedFileModified => NotificationKind::FileHandleClosedFileModified,
+            Self::FileHandleClosedFileDeleted => NotificationKind::FileHandleClosedFileDeleted,
             Self::FilePreConvertToFull => NotificationKind::FilePreConvertToFull,
         }
     }
@@ -83,12 +79,8 @@ impl NativeNotificationKind {
             NotificationKind::FileHandleClosedNoModification => {
                 Self::FileHandleClosedNoModification
             }
-            NotificationKind::FileHandleClosedFileModified => {
-                Self::FileHandleClosedFileModified
-            }
-            NotificationKind::FileHandleClosedFileDeleted => {
-                Self::FileHandleClosedFileDeleted
-            }
+            NotificationKind::FileHandleClosedFileModified => Self::FileHandleClosedFileModified,
+            NotificationKind::FileHandleClosedFileDeleted => Self::FileHandleClosedFileDeleted,
             NotificationKind::FilePreConvertToFull => Self::FilePreConvertToFull,
         }
     }
@@ -370,9 +362,11 @@ pub(crate) fn notification_registration(
 }
 
 fn notification_set(values: Vec<NativeNotificationKind>) -> NotificationSet {
-    values.into_iter().fold(NotificationSet::empty(), |set, kind| {
-        set.with(kind.into_core())
-    })
+    values
+        .into_iter()
+        .fold(NotificationSet::empty(), |set, kind| {
+            set.with(kind.into_core())
+        })
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

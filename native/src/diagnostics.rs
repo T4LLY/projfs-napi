@@ -1,6 +1,6 @@
 use std::{
     ffi::OsString,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::Arc,
 };
 

@@ -8,19 +8,18 @@ use windows_sys::Win32::Storage::ProjectedFileSystem::{
     PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_MODIFIED,
     PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_NO_MODIFICATION, PRJ_NOTIFICATION_FILE_OPENED,
     PRJ_NOTIFICATION_FILE_OVERWRITTEN, PRJ_NOTIFICATION_FILE_PRE_CONVERT_TO_FULL,
-    PRJ_NOTIFICATION_FILE_RENAMED, PRJ_NOTIFICATION_HARDLINK_CREATED,
-    PRJ_NOTIFICATION_MAPPING, PRJ_NOTIFICATION_NEW_FILE_CREATED, PRJ_NOTIFICATION_PRE_DELETE,
-    PRJ_NOTIFICATION_PRE_RENAME, PRJ_NOTIFICATION_PRE_SET_HARDLINK,
-    PRJ_NOTIFY_FILE_HANDLE_CLOSED_FILE_DELETED, PRJ_NOTIFY_FILE_HANDLE_CLOSED_FILE_MODIFIED,
-    PRJ_NOTIFY_FILE_HANDLE_CLOSED_NO_MODIFICATION, PRJ_NOTIFY_FILE_OPENED,
-    PRJ_NOTIFY_FILE_OVERWRITTEN, PRJ_NOTIFY_FILE_PRE_CONVERT_TO_FULL,
+    PRJ_NOTIFICATION_FILE_RENAMED, PRJ_NOTIFICATION_HARDLINK_CREATED, PRJ_NOTIFICATION_MAPPING,
+    PRJ_NOTIFICATION_NEW_FILE_CREATED, PRJ_NOTIFICATION_PRE_DELETE, PRJ_NOTIFICATION_PRE_RENAME,
+    PRJ_NOTIFICATION_PRE_SET_HARDLINK, PRJ_NOTIFY_FILE_HANDLE_CLOSED_FILE_DELETED,
+    PRJ_NOTIFY_FILE_HANDLE_CLOSED_FILE_MODIFIED, PRJ_NOTIFY_FILE_HANDLE_CLOSED_NO_MODIFICATION,
+    PRJ_NOTIFY_FILE_OPENED, PRJ_NOTIFY_FILE_OVERWRITTEN, PRJ_NOTIFY_FILE_PRE_CONVERT_TO_FULL,
     PRJ_NOTIFY_FILE_RENAMED, PRJ_NOTIFY_HARDLINK_CREATED, PRJ_NOTIFY_NEW_FILE_CREATED,
     PRJ_NOTIFY_NONE, PRJ_NOTIFY_PRE_DELETE, PRJ_NOTIFY_PRE_RENAME, PRJ_NOTIFY_PRE_SET_HARDLINK,
     PRJ_NOTIFY_SUPPRESS_NOTIFICATIONS, PRJ_NOTIFY_TYPES, PRJ_NOTIFY_USE_EXISTING_MASK,
 };
 
 use super::{
-    super::error::{ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, HResult, ProjectedFsError, Result},
+    super::error::{HResult, ProjectedFsError, Result, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING},
     callback_data::CallbackData,
     wide::WideInput,
 };
@@ -55,12 +54,8 @@ impl NativeNotificationKind {
             PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_NO_MODIFICATION => {
                 Self::FileHandleClosedNoModification
             }
-            PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_MODIFIED => {
-                Self::FileHandleClosedFileModified
-            }
-            PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_DELETED => {
-                Self::FileHandleClosedFileDeleted
-            }
+            PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_MODIFIED => Self::FileHandleClosedFileModified,
+            PRJ_NOTIFICATION_FILE_HANDLE_CLOSED_FILE_DELETED => Self::FileHandleClosedFileDeleted,
             PRJ_NOTIFICATION_FILE_PRE_CONVERT_TO_FULL => Self::FilePreConvertToFull,
             _ => return None,
         })
@@ -158,10 +153,7 @@ pub(crate) struct NativeNotificationResponse {
 }
 
 impl NativeNotificationResponse {
-    pub(crate) const fn new(
-        result: HResult,
-        mask_update: Option<NativeNotificationMask>,
-    ) -> Self {
+    pub(crate) const fn new(result: HResult, mask_update: Option<NativeNotificationMask>) -> Self {
         Self {
             result,
             mask_update,
@@ -202,7 +194,6 @@ impl NativeNotificationOptions {
     }
 }
 
-
 pub(super) struct NotificationMappingStorage {
     // ProjFS can retain both the mapping array and each NotificationRoot pointer
     // after PrjStartVirtualizing returns. Keep both allocations alive until the
@@ -232,11 +223,9 @@ impl NotificationMappingStorage {
     }
 
     pub(super) fn count(&self) -> Result<u32> {
-        u32::try_from(self.mappings.len()).map_err(|_| {
-            ProjectedFsError::InvalidNativeState {
-                operation: "PrjStartVirtualizing",
-                detail: "notification mapping count exceeds the native u32 limit",
-            }
+        u32::try_from(self.mappings.len()).map_err(|_| ProjectedFsError::InvalidNativeState {
+            operation: "PrjStartVirtualizing",
+            detail: "notification mapping count exceeds the native u32 limit",
         })
     }
 

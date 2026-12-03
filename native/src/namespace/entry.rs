@@ -232,12 +232,9 @@ mod tests {
 
     #[test]
     fn symlink_is_extended_info_not_a_third_file_kind() {
-        let entry = NamespaceEntry::symlink(
-            "link",
-            metadata(EntryKind::Directory, 0),
-            "..\\target",
-        )
-        .expect("symlink");
+        let entry =
+            NamespaceEntry::symlink("link", metadata(EntryKind::Directory, 0), "..\\target")
+                .expect("symlink");
         assert_eq!(entry.metadata().kind(), EntryKind::Directory);
         assert_eq!(
             entry.extended_info().map(EntryExtendedInfo::symlink_target),

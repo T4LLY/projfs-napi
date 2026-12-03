@@ -44,12 +44,13 @@ pub struct NativeVersionedFileBackingHandle {
 #[napi]
 impl NativeVersionedFileBackingHandle {
     #[napi(constructor)]
-    pub fn new(generation: String, entries: Vec<NativeVersionedFileBackingEntry>) -> ::napi::Result<Self> {
-        let _backing_construction = crate::perf_trace::perf_span!(
-            "backing-construction",
-            entry_count = entries.len(),
-        )
-        .entered();
+    pub fn new(
+        generation: String,
+        entries: Vec<NativeVersionedFileBackingEntry>,
+    ) -> ::napi::Result<Self> {
+        let _backing_construction =
+            crate::perf_trace::perf_span!("backing-construction", entry_count = entries.len(),)
+                .entered();
         let entries = {
             let _core_entry_conversion =
                 crate::perf_trace::perf_span!("core-entry-conversion").entered();
@@ -60,7 +61,9 @@ impl NativeVersionedFileBackingHandle {
         };
         let inner = NativeVersionedFileBacking::build(generation, entries)
             .map_err(::napi::Error::from_reason)?;
-        Ok(Self { inner: Arc::new(inner) })
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
     }
 
     #[napi(getter)]
@@ -100,7 +103,13 @@ impl NativeVersionedFileBackingHandle {
     ) -> ::napi::Result<NativeProviderHandle> {
         let notifications = notification_registration(notification_handler, notification_mappings)?;
         let diagnostics = diagnostic_handler.map(NativeDiagnosticHandlerHandle::sink);
-        start_provider(root, self.inner.clone(), options, notifications, diagnostics)
+        start_provider(
+            root,
+            self.inner.clone(),
+            options,
+            notifications,
+            diagnostics,
+        )
     }
 }
 

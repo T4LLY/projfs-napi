@@ -1,6 +1,6 @@
 use std::{
     ffi::OsString,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::Arc,
 };
 
@@ -48,10 +48,7 @@ pub(crate) trait NativeProviderObserver: Send + Sync + 'static {
 
 pub(crate) type SharedNativeProviderObserver = Arc<dyn NativeProviderObserver>;
 
-pub(super) fn observe(
-    observer: &Option<SharedNativeProviderObserver>,
-    event: NativeProviderEvent,
-) {
+pub(super) fn observe(observer: &Option<SharedNativeProviderObserver>, event: NativeProviderEvent) {
     if let Some(observer) = observer {
         let _ = catch_unwind(AssertUnwindSafe(|| observer.observe(event)));
     }

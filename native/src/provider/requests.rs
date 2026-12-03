@@ -1,14 +1,14 @@
 use std::{
     collections::{HashMap, HashSet},
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
     sync::{Condvar, Mutex, MutexGuard},
 };
 
 use crate::{
     backing::BackingRetirement,
     windows::{
-        CallbackData, CommandCallbacks, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, HResult, Result,
-        VirtualizationContextRef,
+        CallbackData, CommandCallbacks, HResult, Result, VirtualizationContextRef,
+        ERROR_INVALID_PARAMETER, ERROR_IO_PENDING,
     },
 };
 
@@ -109,9 +109,32 @@ impl CommandCoordinator {
         })
     }
 
+    /// Reserve the next hydration stage before dispatch, since a backing may
+    /// complete on another thread before its dispatch call returns.
+    pub(crate) fn begin_backing_stage(&self, request_id: RequestId, stage: usize) -> bool {
+        let mut state = self.lock();
+        let Some(command_id) = state.request_to_command.get(&request_id).copied() else {
+            return false;
+        };
+        let shutting_down = state.shutting_down;
+        state
+            .commands
+            .get_mut(&command_id)
+            .is_some_and(|record| record.begin_backing_stage(shutting_down, stage))
+    }
+
     pub(crate) fn replace_backing_retirement(
         &self,
         request_id: RequestId,
+        retirement: Option<BackingRetirement>,
+    ) {
+        self.replace_backing_retirement_for_stage(request_id, 0, retirement);
+    }
+
+    pub(crate) fn replace_backing_retirement_for_stage(
+        &self,
+        request_id: RequestId,
+        stage: usize,
         retirement: Option<BackingRetirement>,
     ) {
         let mut retirement = retirement;
@@ -132,7 +155,7 @@ impl CommandCoordinator {
                 }
                 return;
             };
-            if !record.can_replace_backing_retirement(shutting_down) {
+            if !record.can_replace_backing_retirement(shutting_down, stage) {
                 drop(state);
                 if let Some(retirement) = retirement {
                     retirement.retire();

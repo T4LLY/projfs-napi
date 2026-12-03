@@ -10,6 +10,6 @@ pub(crate) use hydration::{HydrationChunk, HydrationError, HydrationPlan};
 pub(crate) use placeholder::PlaceholderInfo;
 
 pub(crate) use state::{
-    MutationBlockers, OnDiskState, StateError, StateMutationResult, UpdatePolicy,
-    delete_cached_item, inspect_on_disk, update_cached_item,
+    delete_cached_item, inspect_on_disk, update_cached_item, MutationBlockers, OnDiskState,
+    StateError, StateMutationResult, UpdatePolicy,
 };
