@@ -1,6 +1,7 @@
 {
   "name": "@t4lly/projfs-napi",
   "version": "0.0.10",
+  "license": "MIT",
   "cpu": ["x64"],
   "os": ["win32"],
   "type": "module",
